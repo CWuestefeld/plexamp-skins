@@ -10,13 +10,115 @@
   "queueWidth": "30%",
   "queueBackdrop": "continue",
   "queueFade": 40,
-  "program": "// Readout: legibility-first horizontal player with adaptive HSV palette,\n// dual-mode audio meter with overload strip, rating picker, linked tracks, and auto-following queue.\nstate bool ratingOpen = false, linkedOpen = false;\nstate float clip = 0.0, dispL = 0.0, dispR = 0.0, peakL = 0.0, peakR = 0.0, sref = 0.15;\n\nout color bg, bgDeep, surface, ink, soft, dim, accent, rule, overloadCol;\nout string trackPad;\n\nfloat vivid(color c) { return skin.sat(c) * skin.val(c); }\n\nvoid main() {\n    // Dismiss popovers immediately when rating changes or a new track begins.\n    if (skin.changed(rating)) {\n        ratingOpen = false;\n    }\n    if (skin.changed(artId) || skin.changed(queueMoves)) {\n        ratingOpen = false;\n        linkedOpen = false;\n    }\n\n    // Select primary and secondary cover swatches from art0..art3; fall back gently to slate-blue on monochrome art.\n    float v0 = vivid(art0), v1 = vivid(art1), v2 = vivid(art2), v3 = vivid(art3);\n    color best = art0;\n    float bestV = v0;\n    color second = art1;\n    float secondV = v1;\n    if (v1 > bestV) {\n        second = best; secondV = bestV;\n        best = art1; bestV = v1;\n    }\n    if (v2 > bestV) {\n        second = best; secondV = bestV;\n        best = art2; bestV = v2;\n    } else if (v2 > secondV) {\n        second = art2; secondV = v2;\n    }\n    if (v3 > bestV) {\n        second = best; secondV = bestV;\n        best = art3; bestV = v3;\n    } else if (v3 > secondV) {\n        second = art3; secondV = v3;\n    }\n\n    float chromaWeight = smoothstep(0.06, 0.20, bestV);\n    color fallback = #5ca8ff;\n    color seedCol = skin.mixc(fallback, best, chromaWeight);\n    float h = skin.hue(seedCol);\n    float sBest = skin.sat(seedCol);\n    float cScale = mix(0.65, 1.0, chromaWeight);\n\n    float secondWeight = smoothstep(0.06, 0.20, secondV);\n    float h2 = secondWeight > 0.25 ? skin.hue(second) : fract(h + 0.04);\n    float sSecond = secondWeight > 0.25 ? skin.sat(second) : sBest * 0.85;\n\n    // Derive palette in HSV (matching skin.hue() hue space) so blues stay blue and oranges never shift red.\n    color bgT = skin.hsv(h, clamp(sBest * 0.80, 0.24, 0.52), 0.26);\n    color bgDeepT = skin.hsv(h2, clamp(sSecond * 0.72, 0.20, 0.45), 0.15);\n    color surfaceT = skin.hsv(h, clamp(sBest * 0.62, 0.20, 0.40), 0.30);\n\n    color inkT = skin.hsv(h, 0.05 * cScale, 0.96);\n    if (skin.contrast(bgT, inkT) < 9.5) {\n        inkT = skin.mixOk(inkT, #ffffff, 0.65);\n    }\n\n    color softT = skin.hsv(h, 0.12 * cScale, 0.80);\n    if (skin.contrast(bgT, softT) < 5.2) {\n        softT = skin.mixOk(softT, #f7f8fa, 0.30);\n    }\n\n    color accentT = skin.hsv(h, clamp(max(sBest * 1.15, 0.46), 0.46, 0.72), 0.94);\n    if (skin.contrast(bgT, accentT) < 5.5) {\n        accentT = skin.mixOk(accentT, #ffffff, 0.28);\n    }\n\n    // Smooth, flicker-free easing in program (starts at target, settles exactly).\n    float bgR = skin.ease(skin.red(bgT), 4.5);\n    float bgG = skin.ease(skin.green(bgT), 4.5);\n    float bgB = skin.ease(skin.blue(bgT), 4.5);\n    bg = skin.rgb(bgR, bgG, bgB);\n\n    float bdR = skin.ease(skin.red(bgDeepT), 4.5);\n    float bdG = skin.ease(skin.green(bgDeepT), 4.5);\n    float bdB = skin.ease(skin.blue(bgDeepT), 4.5);\n    bgDeep = skin.rgb(bdR, bdG, bdB);\n\n    float sfR = skin.ease(skin.red(surfaceT), 4.5);\n    float sfG = skin.ease(skin.green(surfaceT), 4.5);\n    float sfB = skin.ease(skin.blue(surfaceT), 4.5);\n    surface = skin.rgb(sfR, sfG, sfB);\n\n    float ikR = skin.ease(skin.red(inkT), 4.5);\n    float ikG = skin.ease(skin.green(inkT), 4.5);\n    float ikB = skin.ease(skin.blue(inkT), 4.5);\n    ink = skin.rgb(ikR, ikG, ikB);\n\n    float soR = skin.ease(skin.red(softT), 4.5);\n    float soG = skin.ease(skin.green(softT), 4.5);\n    float soB = skin.ease(skin.blue(softT), 4.5);\n    soft = skin.rgb(soR, soG, soB);\n\n    float acR = skin.ease(skin.red(accentT), 4.5);\n    float acG = skin.ease(skin.green(accentT), 4.5);\n    float acB = skin.ease(skin.blue(accentT), 4.5);\n    accent = skin.rgb(acR, acG, acB);\n\n    dim = skin.alpha(ink, 0.40);\n    rule = skin.alpha(ink, 0.14);\n    overloadCol = #ff3b30;\n\n    // Leading zero for single-digit track numbers (e.g. 1-01).\n    trackPad = (track.number > 0.5 && track.number < 9.5) ? \"0\" : \"\";\n\n    // Overload strip decay (flashes bright red, fades cleanly to 0).\n    clip = max(clip - realDt * 1.6, overload ? 1.0 : 0.0);\n    if (clip < 0.002) {\n        clip = 0.0;\n    }\n\n    // L/R RMS dB meters (-48 dB .. 0 dB -> 0 .. 1) with fast attack and smooth release.\n    float rawL = playing ? clamp((8.686 * log(max(levelL, 0.00001)) + 48.0) / 48.0, 0.0, 1.0) : 0.0;\n    float rawR = playing ? clamp((8.686 * log(max(levelR, 0.00001)) + 48.0) / 48.0, 0.0, 1.0) : 0.0;\n    float att = min(realDt * 28.0, 1.0);\n    float rel = min(realDt * 6.5, 1.0);\n    dispL = rawL > dispL ? mix(dispL, rawL, att) : mix(dispL, rawL, rel);\n    dispR = rawR > dispR ? mix(dispR, rawR, att) : mix(dispR, rawR, rel);\n    if (dispL < 0.003 && rawL == 0.0) { dispL = 0.0; }\n    if (dispR < 0.003 && rawR == 0.0) { dispR = 0.0; }\n\n    peakL = max(max(peakL - realDt * 0.28, dispL), 0.0);\n    peakR = max(max(peakR - realDt * 0.28, dispR), 0.0);\n    if (peakL < 0.003 && dispL == 0.0) { peakL = 0.0; }\n    if (peakR < 0.003 && dispR == 0.0) { peakR = 0.0; }\n\n    // Running peak reference keeps spectrum bars balanced across quiet and loud tracks.\n    sref = max(skin.decay(playing ? peakmax : 0.0, 0.994), 0.08);\n}\n\nvoid onTap(Tap t) {\n    if (t.node == nodes.ratingBtn) {\n        ratingOpen = !ratingOpen;\n        linkedOpen = false;\n        skin.haptic(\"tick\");\n    } else if (t.node == nodes.linkedBtn) {\n        linkedOpen = !linkedOpen;\n        ratingOpen = false;\n        skin.haptic(\"tick\");\n    } else if (t.node == nodes.dismissOverlay || t.node == nodes.closeRating || t.node == nodes.closeLinked) {\n        ratingOpen = false;\n        linkedOpen = false;\n        skin.haptic(\"tick\");\n    }\n}\n",
-  "shaders": {
-    "backdrop": "uniform float2 resolution;\nuniform float3 bg;\nuniform float3 bgDeep;\nuniform float3 accent;\n\nhalf4 main(float2 pt) {\n  float2 safeRes = max(resolution, float2(1.0));\n  float2 uv = pt / safeRes;\n\n  // Ambient album-art gradient centered near the cover art side.\n  float2 focus = float2(0.24, 0.46);\n  float dist = length((uv - focus) * float2(1.0, 0.85));\n  float falloff = smoothstep(0.0, 1.15, dist);\n  float glow = 1.0 - smoothstep(0.0, 0.72, dist);\n\n  float3 col = mix(bg, bgDeep, falloff);\n  col += accent * (0.065 * glow);\n\n  return half4(half3(col), 1.0);\n}\n",
-    "scrubber": "uniform float2 resolution;\nuniform float pixelRatio;\nuniform float progress;\nuniform float scrubbing;\nuniform float seekprint[64];\nuniform float3 accent;\nuniform float3 ink;\n\nhalf4 main(float2 pt) {\n  float pr = max(pixelRatio, 1.0);\n  float W = max(resolution.x, 1.0);\n  float H = max(resolution.y, 1.0);\n  float aa = 0.75 / pr;\n\n  // Smooth sample positions for center, left, and right (for uniform-width outline slope).\n  float fC = clamp(pt.x / W, 0.0, 1.0) * 63.0;\n  float fL = clamp((pt.x - 1.0) / W, 0.0, 1.0) * 63.0;\n  float fR = clamp((pt.x + 1.0) / W, 0.0, 1.0) * 63.0;\n\n  int cLo = int(floor(fC));\n  int cHi = cLo < 63 ? cLo + 1 : 63;\n  int lLo = int(floor(fL));\n  int lHi = lLo < 63 ? lLo + 1 : 63;\n  int rLo = int(floor(fR));\n  int rHi = rLo < 63 ? rLo + 1 : 63;\n\n  float lo = 1.0;\n  float hi = 0.0;\n  float sumVal = 0.0;\n  float vCLo = 0.0, vCHi = 0.0;\n  float vLLo = 0.0, vLHi = 0.0;\n  float vRLo = 0.0, vRHi = 0.0;\n\n  for (int i = 0; i < 64; i++) {\n    float s = seekprint[i];\n    lo = min(lo, s);\n    hi = max(hi, s);\n    sumVal += s;\n    if (i == cLo) { vCLo = s; }\n    if (i == cHi) { vCHi = s; }\n    if (i == lLo) { vLLo = s; }\n    if (i == lHi) { vLHi = s; }\n    if (i == rLo) { vRLo = s; }\n    if (i == rHi) { vRHi = s; }\n  }\n\n  float rawC = mix(vCLo, vCHi, smoothstep(0.0, 1.0, fract(fC)));\n  float rawL = mix(vLLo, vLHi, smoothstep(0.0, 1.0, fract(fL)));\n  float rawR = mix(vRLo, vRHi, smoothstep(0.0, 1.0, fract(fR)));\n\n  float meanVal = sumVal / 64.0;\n  float floorVal = max(lo, hi - 3.0 * (hi - meanVal));\n  float rangeVal = max(hi - floorVal, 0.05);\n\n  float normC = 0.14 + 0.86 * pow(clamp((rawC - floorVal) / rangeVal, 0.0, 1.0), 1.25);\n  float normL = 0.14 + 0.86 * pow(clamp((rawL - floorVal) / rangeVal, 0.0, 1.0), 1.25);\n  float normR = 0.14 + 0.86 * pow(clamp((rawR - floorVal) / rangeVal, 0.0, 1.0), 1.25);\n\n  float halfC = max(2.5, normC * H * 0.42);\n  float halfL = max(2.5, normL * H * 0.42);\n  float halfR = max(2.5, normR * H * 0.42);\n\n  float distY = abs(pt.y - H * 0.5);\n  float prog = clamp(progress, 0.0, 1.0);\n  float playX = prog * W;\n  float isPlayed = 1.0 - smoothstep(playX - aa, playX + aa, pt.x);\n\n  // Solid contour fill: faint unplayed, bold played.\n  float fillMask = 1.0 - smoothstep(halfC - aa, halfC + aa, distY);\n  float3 playedFillCol = mix(accent, ink, clamp(scrubbing, 0.0, 1.0) * 0.22);\n  float3 fillCol = mix(ink, playedFillCol, isPlayed);\n  float fillA = fillMask * mix(0.11, 0.76, isPlayed);\n\n  // Fine outline trace around the entire silhouette (slope-corrected for even thickness).\n  float slope = abs(halfR - halfL) * 0.5;\n  float perpDist = abs(distY - halfC) / sqrt(1.0 + slope * slope);\n  float strokeHalf = 0.65;\n  float curveTrace = 1.0 - smoothstep(strokeHalf - aa, strokeHalf + aa, perpDist);\n\n  float capHeight = step(distY, halfC + strokeHalf);\n  float leftCap = (1.0 - smoothstep(0.65 - aa, 0.65 + aa, pt.x)) * capHeight;\n  float rightCap = (1.0 - smoothstep(0.65 - aa, 0.65 + aa, W - pt.x)) * capHeight;\n  float traceMask = clamp(max(curveTrace, max(leftCap, rightCap)), 0.0, 1.0);\n\n  float3 traceCol = mix(ink, mix(accent, ink, 0.25), isPlayed);\n  float traceA = traceMask * mix(0.36, 0.95, isPlayed);\n\n  // Composite trace over fill (standard premultiplied source-over).\n  float3 outCol = traceCol * traceA + fillCol * fillA * (1.0 - traceA);\n  float outA = traceA + fillA * (1.0 - traceA);\n\n  // Crisp anti-aliased 2pt vertical playhead bar extending slightly past the contour.\n  float headX = clamp(playX, 1.0, max(1.0, W - 1.0));\n  float headPad = max(1.0, H * 0.04);\n  float headMaskX = 1.0 - smoothstep(1.0 - aa, 1.0 + aa, abs(pt.x - headX));\n  float headMaskY = step(headPad, pt.y) * step(pt.y, H - headPad);\n  float headMask = headMaskX * headMaskY;\n\n  outCol = mix(outCol, ink * headMask, headMask);\n  outA = max(outA, headMask);\n\n  return half4(half3(outCol), outA);\n}\n",
-    "spectrum": "uniform float2 resolution;\nuniform float pixelRatio;\nuniform float sref;\nuniform float spectrum[64];\nuniform float peaks[64];\nuniform float3 accent;\nuniform float3 ink;\n\nhalf4 main(float2 pt) {\n  float pr = max(pixelRatio, 1.0);\n  float W = max(resolution.x, 1.0);\n  float H = max(resolution.y, 1.0);\n  float aa = 0.75 / pr;\n\n  // 32 log-spaced anti-aliased spectrum bars combining pairs of spectrum/peaks bins.\n  float cols = 32.0;\n  float pitch = W / cols;\n  float bw = pitch * 0.66;\n  float kF = clamp(floor(pt.x / pitch), 0.0, cols - 1.0);\n  float colCenter = (kF + 0.5) * pitch;\n\n  float maskX = 1.0 - smoothstep(bw * 0.5 - aa, bw * 0.5 + aa, abs(pt.x - colCenter));\n  if (maskX < 0.001) {\n    return half4(0.0);\n  }\n\n  int bin0 = int(kF) * 2;\n  int bin1 = bin0 + 1;\n  float specVal = 0.0;\n  float peakVal = 0.0;\n  for (int i = 0; i < 64; i++) {\n    if (i == bin0 || i == bin1) {\n      specVal = max(specVal, spectrum[i]);\n      peakVal = max(peakVal, peaks[i]);\n    }\n  }\n\n  float ref = max(sref, 0.08);\n  float lvl = pow(clamp((specVal / ref - 0.06) / 0.94, 0.0, 1.0), 0.85);\n  float pk = pow(clamp((peakVal / ref - 0.06) / 0.94, 0.0, 1.0), 0.85);\n\n  float barTop = H * (1.0 - lvl);\n  float capH = 2.0;\n  float pkTop = clamp(H * (1.0 - pk) - capH, 0.0, max(H - capH, 0.0));\n\n  float3 outCol = ink;\n  float outA = 0.0;\n\n  // Subtle baseline ticks at bottom so the meter span reads cleanly while paused.\n  if (pt.y >= H - 2.0) {\n    outCol = ink;\n    outA = 0.12 * maskX;\n  }\n\n  // Vertical dark-to-bright gradient matching the L/R level bars.\n  if (lvl > 0.005 && pt.y >= barTop) {\n    float vertT = clamp((H - pt.y) / H, 0.0001, 1.0);\n    float grad = mix(0.32, 1.0, pow(vertT, 0.80));\n    float levelBoost = mix(0.80, 1.05, lvl);\n    outCol = mix(accent * 0.48, mix(accent, ink, 0.22), pow(vertT, 1.05));\n    outA = clamp(grad * levelBoost, 0.30, 0.98) * maskX;\n  }\n\n  // Crisp 2pt peak-hold cap.\n  if (pk > 0.015 && pt.y >= pkTop && pt.y <= pkTop + capH) {\n    outCol = mix(accent, ink, 0.55);\n    outA = 0.95 * maskX;\n  }\n\n  return half4(half3(outCol) * outA, outA);\n}\n",
-    "levels": "uniform float2 resolution;\nuniform float pixelRatio;\nuniform float clip;\nuniform float dispL;\nuniform float dispR;\nuniform float peakL;\nuniform float peakR;\nuniform float3 accent;\nuniform float3 ink;\nuniform float3 overloadCol;\n\nhalf4 main(float2 pt) {\n  float pr = max(pixelRatio, 1.0);\n  float W = max(resolution.x, 1.0);\n  float H = max(resolution.y, 1.0);\n  float aa = 0.75 / pr;\n  float cx = W * 0.5;\n  float cy = H * 0.5;\n\n  // Central overload squircle indicator.\n  float halfSq = min(9.5, H * 0.36);\n  float2 dSq = abs(pt - float2(cx, cy)) / max(halfSq, 1.0);\n  float dx2 = dSq.x * dSq.x;\n  float dy2 = dSq.y * dSq.y;\n  float sqDist = sqrt(sqrt(dx2 * dx2 + dy2 * dy2));\n  float sqEdge = aa / max(halfSq, 1.0);\n  float sqMask = 1.0 - smoothstep(1.0 - sqEdge, 1.0 + sqEdge, sqDist);\n\n  if (sqMask > 0.001) {\n    float cAmt = clamp(clip, 0.0, 1.0);\n    float rimMask = smoothstep(1.0 - 2.2 / max(halfSq, 1.0), 1.0 - 0.8 / max(halfSq, 1.0), sqDist) * sqMask;\n    float3 restCol = ink;\n    float restA = 0.10 * sqMask + 0.18 * rimMask;\n    float3 hotCol = mix(overloadCol, float3(1.0), 0.22 * cAmt * clamp(1.0 - sqDist, 0.0, 1.0));\n    float3 outCol = mix(restCol, hotCol, cAmt);\n    float outA = mix(restA, sqMask, cAmt);\n    return half4(half3(outCol) * outA, outA);\n  }\n\n  // Symmetric center-outward L <- [squircle] -> R level bars.\n  float innerOff = halfSq + 7.0;\n  float barLen = max(cx - innerOff, 1.0);\n  float halfBar = min(8.0, H * 0.29);\n  float yMask = 1.0 - smoothstep(halfBar - aa, halfBar + aa, abs(pt.y - cy));\n  if (yMask < 0.001) {\n    return half4(0.0);\n  }\n\n  bool isLeft = pt.x < cx - innerOff;\n  bool isRight = pt.x > cx + innerOff;\n  if (!isLeft && !isRight) {\n    return half4(0.0);\n  }\n\n  float uOut = isLeft ? clamp((cx - innerOff - pt.x) / barLen, 0.0, 1.0) : clamp((pt.x - (cx + innerOff)) / barLen, 0.0, 1.0);\n  float lvlH = isLeft ? clamp(dispL, 0.0, 1.0) : clamp(dispR, 0.0, 1.0);\n  float pkH = isLeft ? clamp(peakL, 0.0, 1.0) : clamp(peakR, 0.0, 1.0);\n\n  // Subtle resting track fill.\n  float3 outCol = ink;\n  float outA = 0.12 * yMask;\n\n  // Solid per-channel fill whose brightness is strictly proportional to that channel's level.\n  if (uOut <= lvlH && lvlH > 0.003) {\n    float b = pow(max(lvlH, 0.0001), 0.80);\n    outCol = mix(accent * 0.38, mix(accent, ink, 0.28), b);\n    outA = mix(0.32, 0.98, pow(max(lvlH, 0.0001), 0.72)) * yMask;\n  }\n\n  // Crisp 2pt vertical peak-hold tick.\n  float tickHalf = 1.0 / barLen;\n  if (pkH > 0.01 && abs(uOut - pkH) <= tickHalf) {\n    outCol = ink;\n    outA = 0.96 * yMask;\n  }\n\n  return half4(half3(outCol) * outA, outA);\n}\n"
-  },
+  "settings": [
+    {
+      "key": "theme",
+      "type": "enum",
+      "group": "Appearance",
+      "label": "Theme",
+      "default": 1,
+      "options": [
+        { "value": 0, "label": "Auto (Harmonious)" },
+        { "value": 1, "label": "Dark / Harmonious" },
+        { "value": 2, "label": "Dark / White" },
+        { "value": 3, "label": "Dark / Cyan" },
+        { "value": 4, "label": "Dark / Magenta" },
+        { "value": 5, "label": "Dark / Yellow" },
+        { "value": 6, "label": "Dark / Green" },
+        { "value": 7, "label": "Light / Harmonious" },
+        { "value": 8, "label": "Light / Charcoal" },
+        { "value": 9, "label": "Light / Blue" },
+        { "value": 10, "label": "Light / Green" },
+        { "value": 11, "label": "Light / Brick" }
+      ]
+    },
+    {
+      "key": "surfaceStyle",
+      "type": "enum",
+      "group": "Appearance",
+      "label": "Surface Style",
+      "default": 0,
+      "options": [
+        { "value": 0, "label": "Flat" },
+        { "value": 1, "label": "Classic 3D Bevel" }
+      ]
+    },
+    {
+      "key": "artistPhoto",
+      "type": "enum",
+      "group": "Artwork",
+      "label": "Artist Photo",
+      "default": 0,
+      "options": [
+        { "value": 0, "label": "Off" },
+        { "value": 1, "label": "Swap with cover (upper-left)" },
+        { "value": 2, "label": "Lower-left (replaces spectrum)" },
+        { "value": 3, "label": "Center thumbnail" }
+      ]
+    },
+    {
+      "key": "upperLeftDefault",
+      "type": "enum",
+      "group": "Artwork",
+      "label": "Upper-Left Default",
+      "default": 0,
+      "dependsOn": {
+        "key": "artistPhoto",
+        "op": "eq",
+        "value": 1,
+        "unmet": "hide"
+      },
+      "options": [
+        { "value": 0, "label": "Album cover" },
+        { "value": 1, "label": "Artist photo" }
+      ]
+    },
+    {
+      "key": "spectrumBands",
+      "type": "enum",
+      "group": "Meters",
+      "label": "Bands",
+      "default": 16,
+      "options": [
+        { "value": 10, "label": "10" },
+        { "value": 16, "label": "16" },
+        { "value": 24, "label": "24" },
+        { "value": 64, "label": "Max (64)" }
+      ]
+    },
+    {
+      "key": "spectrumPeakHold",
+      "type": "double",
+      "group": "Meters",
+      "label": "Peak Hold",
+      "description": "Seconds peak caps hold before falling (0 hides peak caps)",
+      "default": 0.7,
+      "min": 0.0,
+      "max": 2.0,
+      "step": 0.1
+    },
+    {
+      "key": "meterIntensity",
+      "type": "enum",
+      "group": "Meters",
+      "label": "Meter Intensity",
+      "description": "Lower contrast and calm falloff to reduce visual distraction",
+      "default": 0,
+      "options": [
+        { "value": 0, "label": "Normal" },
+        { "value": 1, "label": "Subtle" },
+        { "value": 2, "label": "Dim" }
+      ]
+    },
+    {
+      "key": "showLevelMeters",
+      "type": "bool",
+      "group": "Meters",
+      "label": "Show L/R Meters",
+      "default": true
+    }
+  ],
+  "program": "// Readout v2: legibility-first horizontal player with 12-theme 5-color Oklab palette,\n// in-program flicker-free Oklab easing, artist photo modes, Flat vs. Classic 3D Bevel wells,\n// dual audio meters, rating picker, linked tracks, and auto-following queue.\nstate bool ratingOpen = false, linkedOpen = false, coverSwapped = false, palReady = false;\nstate float clip = 0.0, dispL = 0.0, dispR = 0.0, peakL = 0.0, peakR = 0.0, sref = 0.25;\nstate float barVal[64], peakVal[64], peakHold[64], peakVel[64];\nstate float palMix = 1.0, pIsLight = 0.0, tIsLight = 0.0, isLight = 0.0, meterAlpha = 1.0;\nstate color bgTop, bgDeep, ink, mutedCol, accent, ledOn, surface, overloadCol, onAccent, bevelFace, bevelFaceHover, bevelWell;\nstate color meterAccent, meterOverload;\nstate color pBgTop, pBgDeep, pInk, pMutedCol, pAccent, pLedOn, pSurface, pOverloadCol, pOnAccent, pBevelFace, pBevelFaceHover, pBevelWell;\nstate color tBgTop, tBgDeep, tInk, tMutedCol, tAccent, tLedOn, tSurface, tOverloadCol, tOnAccent, tBevelFace, tBevelFaceHover, tBevelWell;\nstate color bevelHi, bevelHiInner, bevelLo, bevelLoInner;\nstate color pBevelHi, pBevelHiInner, pBevelLo, pBevelLoInner;\nstate color tBevelHi, tBevelHiInner, tBevelLo, tBevelLoInner;\nstate color dim, rule, scrim, artPlaceholder;\n\nout string trackPad;\nout bool showArtistUpperLeft, hasArtistPhoto;\n\nfloat vivid(color c) { return skin.sat(c) * skin.val(c); }\n\nbool sameColor(color a, color b) {\n    float4 da = abs(float4(a) - float4(b));\n    return (da.r + da.g + da.b) < 0.015;\n}\n\nvoid main() {\n    // Evaluate all change detectors unconditionally every frame so internal state stays in sync.\n    bool artChanged = skin.changed(artId);\n    bool themeChanged = skin.changed(theme);\n    bool darkChanged = skin.changed(dark);\n    bool defaultArtChanged = skin.changed(upperLeftDefault);\n    bool ratingChanged = skin.changed(rating);\n    bool queueMoved = skin.changed(queueMoves);\n    bool bandsChanged = skin.changed(spectrumBands);\n    bool artPhotoChanged = skin.changed(artistPhoto);\n    bool intensityChanged = skin.changed(meterIntensity);\n    bool showLvlsChanged = skin.changed(showLevelMeters);\n\n    // Dismiss popovers immediately when rating changes or a new track begins.\n    if (ratingChanged) {\n        ratingOpen = false;\n    }\n    if (artChanged || queueMoved) {\n        ratingOpen = false;\n        linkedOpen = false;\n    }\n    if (defaultArtChanged) {\n        coverSwapped = false;\n    }\n\n    int themeIdx = int(theme + 0.5);\n    bool needPal = !palReady || themeChanged ||\n                   (themeIdx == 0 && (artChanged || darkChanged)) ||\n                   ((themeIdx == 1 || themeIdx == 7) && artChanged);\n\n    bool refreshAlpha = false;\n\n    if (needPal) {\n        if (palReady) {\n            // Snapshot current displayed colors so mid-transition changes stay seamless.\n            pBgTop = bgTop; pBgDeep = bgDeep; pInk = ink; pMutedCol = mutedCol; pAccent = accent; pLedOn = ledOn;\n            pSurface = surface; pOverloadCol = overloadCol; pOnAccent = onAccent;\n            pBevelFace = bevelFace; pBevelFaceHover = bevelFaceHover; pBevelWell = bevelWell;\n            pBevelHi = bevelHi; pBevelHiInner = bevelHiInner; pBevelLo = bevelLo; pBevelLoInner = bevelLoInner;\n            pIsLight = isLight;\n        }\n\n        int eff = (themeIdx == 0) ? (dark ? 1 : 7) : themeIdx;\n        tIsLight = (eff >= 7) ? 1.0 : 0.0;\n        bool customSurface = false;\n\n        if (eff == 1) {\n            // Dark / Harmonious: exact v1 artwork-derived HSV palette.\n            float v0 = vivid(art0), v1 = vivid(art1), v2 = vivid(art2), v3 = vivid(art3);\n            color best = art0;\n            float bestV = v0;\n            color second = art1;\n            float secondV = v1;\n            if (v1 > bestV) {\n                second = best; secondV = bestV;\n                best = art1; bestV = v1;\n            }\n            if (v2 > bestV) {\n                second = best; secondV = bestV;\n                best = art2; bestV = v2;\n            } else if (v2 > secondV) {\n                second = art2; secondV = v2;\n            }\n            if (v3 > bestV) {\n                second = best; secondV = bestV;\n                best = art3; bestV = v3;\n            } else if (v3 > secondV) {\n                second = art3; secondV = v3;\n            }\n\n            float chromaWeight = smoothstep(0.06, 0.20, bestV);\n            color fallback = #5ca8ff;\n            color seedCol = skin.mixc(fallback, best, chromaWeight);\n            float h = skin.hue(seedCol);\n            float sBest = skin.sat(seedCol);\n            float cScale = mix(0.65, 1.0, chromaWeight);\n\n            float secondWeight = smoothstep(0.06, 0.20, secondV);\n            float h2 = secondWeight > 0.25 ? skin.hue(second) : fract(h + 0.04);\n            float sSecond = secondWeight > 0.25 ? skin.sat(second) : sBest * 0.85;\n\n            tBgTop = skin.hsv(h, clamp(sBest * 0.80, 0.24, 0.52), 0.26);\n            tBgDeep = skin.hsv(h2, clamp(sSecond * 0.72, 0.20, 0.45), 0.15);\n            tSurface = skin.hsv(h, clamp(sBest * 0.62, 0.20, 0.40), 0.30);\n            customSurface = true;\n\n            tInk = skin.hsv(h, 0.05 * cScale, 0.96);\n            if (skin.contrast(tBgTop, tInk) < 9.5) {\n                tInk = skin.mixOk(tInk, #ffffff, 0.65);\n            }\n\n            tMutedCol = skin.hsv(h, 0.12 * cScale, 0.80);\n            if (skin.contrast(tBgTop, tMutedCol) < 5.2) {\n                tMutedCol = skin.mixOk(tMutedCol, #f7f8fa, 0.30);\n            }\n\n            tAccent = skin.hsv(h, clamp(max(sBest * 1.15, 0.46), 0.46, 0.72), 0.94);\n            if (skin.contrast(tBgTop, tAccent) < 5.5) {\n                tAccent = skin.mixOk(tAccent, #ffffff, 0.28);\n            }\n        } else if (eff == 7) {\n            // Light / Harmonious: paper-to-wash Oklab gradient with luminance bounds and 8-step contrast searches.\n            float v0 = vivid(art0), v1 = vivid(art1), v2 = vivid(art2), v3 = vivid(art3);\n            color best = art0;\n            float bestV = v0;\n            color second = art1;\n            float secondV = v1;\n            if (v1 > bestV) {\n                second = best; secondV = bestV;\n                best = art1; bestV = v1;\n            }\n            if (v2 > bestV) {\n                second = best; secondV = bestV;\n                best = art2; bestV = v2;\n            } else if (v2 > secondV) {\n                second = art2; secondV = v2;\n            }\n            if (v3 > bestV) {\n                second = best; secondV = bestV;\n                best = art3; bestV = v3;\n            } else if (v3 > secondV) {\n                second = art3; secondV = v3;\n            }\n\n            float chromaWeight = smoothstep(0.06, 0.20, bestV);\n            float secondWeight = smoothstep(0.06, 0.20, secondV);\n\n            color seedTop = skin.mixOk(#f7f1e5, best, 0.12 * chromaWeight);\n            color seedDeep = skin.mixOk(#dfd5c3, second, 0.32 * max(secondWeight, chromaWeight * 0.6));\n\n            // Clamp bgTop linear luminance to ~0.82-0.90.\n            tBgTop = seedTop;\n            float lumTop = skin.lumLin(tBgTop);\n            if (lumTop < 0.82) {\n                float loT = 0.0, hiT = 1.0;\n                for (int i = 0; i < 8; i++) {\n                    float mT = (loT + hiT) * 0.5;\n                    color cand = skin.mixOk(seedTop, #ffffff, mT);\n                    if (skin.lumLin(cand) >= 0.85) { hiT = mT; } else { loT = mT; }\n                }\n                tBgTop = skin.mixOk(seedTop, #ffffff, hiT);\n            } else if (lumTop > 0.90) {\n                float loT = 0.0, hiT = 1.0;\n                for (int i = 0; i < 8; i++) {\n                    float mT = (loT + hiT) * 0.5;\n                    color cand = skin.mixOk(seedTop, #dfd5c3, mT);\n                    if (skin.lumLin(cand) <= 0.86) { hiT = mT; } else { loT = mT; }\n                }\n                tBgTop = skin.mixOk(seedTop, #dfd5c3, hiT);\n            }\n\n            // Clamp bgDeep linear luminance to ~0.48-0.58.\n            tBgDeep = seedDeep;\n            float lumDeep = skin.lumLin(tBgDeep);\n            if (lumDeep < 0.48) {\n                float loT = 0.0, hiT = 1.0;\n                for (int i = 0; i < 8; i++) {\n                    float mT = (loT + hiT) * 0.5;\n                    color cand = skin.mixOk(seedDeep, #ffffff, mT);\n                    if (skin.lumLin(cand) >= 0.53) { hiT = mT; } else { loT = mT; }\n                }\n                tBgDeep = skin.mixOk(seedDeep, #ffffff, hiT);\n            } else if (lumDeep > 0.58) {\n                float loT = 0.0, hiT = 1.0;\n                for (int i = 0; i < 8; i++) {\n                    float mT = (loT + hiT) * 0.5;\n                    color cand = skin.mixOk(seedDeep, #262320, mT);\n                    if (skin.lumLin(cand) <= 0.53) { hiT = mT; } else { loT = mT; }\n                }\n                tBgDeep = skin.mixOk(seedDeep, #262320, hiT);\n            }\n\n            // Ensure bgTop stays lighter than bgDeep.\n            if (skin.lumLin(tBgTop) < skin.lumLin(tBgDeep)) {\n                color tmpBg = tBgTop;\n                tBgTop = tBgDeep;\n                tBgDeep = tmpBg;\n            }\n\n            color mid = skin.mixOk(tBgTop, tBgDeep, 0.5);\n            color bgWorst = skin.lumLin(mid) < skin.lumLin(tBgDeep) ? mid : tBgDeep;\n\n            tInk = skin.mixOk(#262320, best, 0.06 * chromaWeight);\n            if (skin.contrast(bgWorst, tInk) < 7.0) {\n                color origDeep = tBgDeep;\n                float loT = 0.0, hiT = 1.0;\n                for (int i = 0; i < 8; i++) {\n                    float mT = (loT + hiT) * 0.5;\n                    color cDeep = skin.mixOk(origDeep, #ffffff, mT);\n                    color cMid = skin.mixOk(tBgTop, cDeep, 0.5);\n                    color cWorst = skin.lumLin(cMid) < skin.lumLin(cDeep) ? cMid : cDeep;\n                    if (skin.contrast(cWorst, tInk) >= 7.0) { hiT = mT; } else { loT = mT; }\n                }\n                tBgDeep = skin.mixOk(origDeep, #ffffff, hiT);\n                mid = skin.mixOk(tBgTop, tBgDeep, 0.5);\n                bgWorst = skin.lumLin(mid) < skin.lumLin(tBgDeep) ? mid : tBgDeep;\n            }\n\n            tMutedCol = skin.mixOk(#554f47, best, 0.14 * chromaWeight);\n            if (skin.contrast(bgWorst, tMutedCol) < 4.5) {\n                color origMuted = tMutedCol;\n                float loT = 0.0, hiT = 1.0;\n                for (int i = 0; i < 8; i++) {\n                    float mT = (loT + hiT) * 0.5;\n                    color cand = skin.mixOk(origMuted, #000000, mT);\n                    if (skin.contrast(bgWorst, cand) >= 4.5) { hiT = mT; } else { loT = mT; }\n                }\n                tMutedCol = skin.mixOk(origMuted, #000000, hiT);\n            }\n\n            color accentSeed = vivid(artAccent) > 0.08 ? artAccent : (vivid(best) > 0.08 ? best : #1b497a);\n            tAccent = accentSeed;\n            if (skin.contrast(bgWorst, tAccent) < 4.5) {\n                float loT = 0.0, hiT = 1.0;\n                for (int i = 0; i < 8; i++) {\n                    float mT = (loT + hiT) * 0.5;\n                    color cand = skin.mixOk(accentSeed, #000000, mT);\n                    if (skin.contrast(bgWorst, cand) >= 4.5) { hiT = mT; } else { loT = mT; }\n                }\n                tAccent = skin.mixOk(accentSeed, #000000, hiT);\n            }\n        } else if (eff == 2) {\n            // Dark / White\n            tBgTop = #242a33; tBgDeep = #11151b; tInk = #d8dee9; tMutedCol = #9ba5b4; tAccent = #ffffff;\n        } else if (eff == 3) {\n            // Dark / Cyan (midnight-indigo base)\n            tBgTop = #1c2236; tBgDeep = #0d101b; tInk = #eef1f5; tMutedCol = #9ba5b4; tAccent = #00e5ff;\n        } else if (eff == 4) {\n            // Dark / Magenta (midnight-indigo base)\n            tBgTop = #1c2236; tBgDeep = #0d101b; tInk = #eef1f5; tMutedCol = #9ba5b4; tAccent = #ff6ce8;\n        } else if (eff == 5) {\n            // Dark / Yellow\n            tBgTop = #242a33; tBgDeep = #11151b; tInk = #eef1f5; tMutedCol = #9ba5b4; tAccent = #ffd43b;\n        } else if (eff == 6) {\n            // Dark / Green (CRT phosphor base)\n            tBgTop = #132218; tBgDeep = #080f0a; tInk = #d4ffe0; tMutedCol = #74b88a; tAccent = #00ff66;\n        } else if (eff == 8) {\n            // Light / Charcoal\n            tBgTop = #f7f1e5; tBgDeep = #dfd5c3; tInk = #38332e; tMutedCol = #554f47; tAccent = #141210;\n        } else if (eff == 9) {\n            // Light / Blue\n            tBgTop = #f7f1e5; tBgDeep = #dfd5c3; tInk = #262320; tMutedCol = #554f47; tAccent = #1b497a;\n        } else if (eff == 10) {\n            // Light / Green\n            tBgTop = #f7f1e5; tBgDeep = #dfd5c3; tInk = #262320; tMutedCol = #554f47; tAccent = #194f32;\n        } else {\n            // Light / Brick (11)\n            tBgTop = #f7f1e5; tBgDeep = #dfd5c3; tInk = #262320; tMutedCol = #554f47; tAccent = #8c2d25;\n        }\n\n        if (tIsLight > 0.5) {\n            tOverloadCol = #b3261e;\n            tSurface = skin.mixOk(tBgTop, #ffffff, 0.45);\n            tOnAccent = #ffffff;\n            tBevelWell = skin.mixOk(tBgDeep, #000000, 0.07);\n            tBevelFace = skin.mixOk(tBgTop, tBgDeep, 0.25);\n            tBevelFaceHover = skin.mixOk(tBevelFace, tAccent, 0.14);\n            // Opaque pre-mixed bevel rim tones (zero alpha bleed or double-blending).\n            tBevelHi = skin.mixOk(tBgTop, #ffffff, 0.85);\n            tBevelHiInner = skin.mixOk(tBgTop, #ffffff, 0.42);\n            tBevelLo = skin.mixOk(tBgDeep, #000000, 0.42);\n            tBevelLoInner = skin.mixOk(tBgDeep, #000000, 0.20);\n            // Brightened same-hue LED indicator color for light themes.\n            float4 acRGB = float4(tAccent);\n            float acChroma = max(acRGB.r, max(acRGB.g, acRGB.b)) - min(acRGB.r, min(acRGB.g, acRGB.b));\n            tLedOn = acChroma < 0.06\n                ? skin.mixOk(tAccent, #8a7e6e, 0.45)\n                : skin.hsv(skin.hue(tAccent), clamp(skin.sat(tAccent) * 1.18, 0.45, 0.96), 0.92);\n        } else {\n            tOverloadCol = #ff3b30;\n            if (!customSurface) {\n                tSurface = skin.mixOk(tBgTop, #ffffff, 0.06);\n            }\n            tOnAccent = tBgDeep;\n            // Slightly lightened dark wells complementing darkened light wells; brighter outset faces.\n            tBevelWell = skin.mixOk(tBgTop, tInk, 0.055);\n            tBevelFace = skin.mixOk(tBgTop, tInk, 0.13);\n            tBevelFaceHover = skin.mixOk(tBevelFace, tAccent, 0.18);\n            // Opaque pre-mixed bevel rim tones (zero alpha bleed or double-blending).\n            tBevelHi = skin.mixOk(tBgTop, #ffffff, 0.26);\n            tBevelHiInner = skin.mixOk(tBgTop, #ffffff, 0.12);\n            tBevelLo = skin.mixOk(tBgDeep, #000000, 0.62);\n            tBevelLoInner = skin.mixOk(tBgDeep, #000000, 0.34);\n            tLedOn = tAccent;\n        }\n\n        if (!palReady) {\n            bgTop = tBgTop; bgDeep = tBgDeep; ink = tInk; mutedCol = tMutedCol; accent = tAccent; ledOn = tLedOn;\n            surface = tSurface; overloadCol = tOverloadCol; onAccent = tOnAccent;\n            bevelFace = tBevelFace; bevelFaceHover = tBevelFaceHover; bevelWell = tBevelWell;\n            bevelHi = tBevelHi; bevelHiInner = tBevelHiInner; bevelLo = tBevelLo; bevelLoInner = tBevelLoInner;\n            isLight = tIsLight;\n            pBgTop = tBgTop; pBgDeep = tBgDeep; pInk = tInk; pMutedCol = tMutedCol; pAccent = tAccent; pLedOn = tLedOn;\n            pSurface = tSurface; pOverloadCol = tOverloadCol; pOnAccent = tOnAccent;\n            pBevelFace = tBevelFace; pBevelFaceHover = tBevelFaceHover; pBevelWell = tBevelWell;\n            pBevelHi = tBevelHi; pBevelHiInner = tBevelHiInner; pBevelLo = tBevelLo; pBevelLoInner = tBevelLoInner;\n            pIsLight = tIsLight;\n            palMix = 1.0;\n            palReady = true;\n            refreshAlpha = true;\n        } else {\n            palMix = 0.0;\n        }\n    }\n\n    // Finite 0.35s cubic ease-out in Oklab; snaps exactly and stops updating once settled.\n    if (palMix < 1.0) {\n        palMix = min(1.0, palMix + realDt / 0.35);\n        if (palMix >= 1.0) {\n            bgTop = tBgTop; bgDeep = tBgDeep; ink = tInk; mutedCol = tMutedCol; accent = tAccent; ledOn = tLedOn;\n            surface = tSurface; overloadCol = tOverloadCol; onAccent = tOnAccent;\n            bevelFace = tBevelFace; bevelFaceHover = tBevelFaceHover; bevelWell = tBevelWell;\n            bevelHi = tBevelHi; bevelHiInner = tBevelHiInner; bevelLo = tBevelLo; bevelLoInner = tBevelLoInner;\n            isLight = tIsLight;\n        } else {\n            float inv = 1.0 - palMix;\n            float e = 1.0 - inv * inv * inv;\n            bgTop = skin.mixOk(pBgTop, tBgTop, e);\n            bgDeep = skin.mixOk(pBgDeep, tBgDeep, e);\n            ink = skin.mixOk(pInk, tInk, e);\n            mutedCol = skin.mixOk(pMutedCol, tMutedCol, e);\n            accent = skin.mixOk(pAccent, tAccent, e);\n            ledOn = skin.mixOk(pLedOn, tLedOn, e);\n            surface = skin.mixOk(pSurface, tSurface, e);\n            overloadCol = skin.mixOk(pOverloadCol, tOverloadCol, e);\n            onAccent = skin.mixOk(pOnAccent, tOnAccent, e);\n            bevelFace = skin.mixOk(pBevelFace, tBevelFace, e);\n            bevelFaceHover = skin.mixOk(pBevelFaceHover, tBevelFaceHover, e);\n            bevelWell = skin.mixOk(pBevelWell, tBevelWell, e);\n            bevelHi = skin.mixOk(pBevelHi, tBevelHi, e);\n            bevelHiInner = skin.mixOk(pBevelHiInner, tBevelHiInner, e);\n            bevelLo = skin.mixOk(pBevelLo, tBevelLo, e);\n            bevelLoInner = skin.mixOk(pBevelLoInner, tBevelLoInner, e);\n            isLight = mix(pIsLight, tIsLight, e);\n        }\n        refreshAlpha = true;\n    }\n\n    if (refreshAlpha) {\n        dim = skin.alpha(skin.mixOk(ink, mutedCol, isLight), mix(0.42, 0.72, isLight));\n        rule = skin.alpha(ink, mix(0.14, 0.16, isLight));\n        scrim = skin.alpha(#000000, mix(0.44, 0.28, isLight));\n        artPlaceholder = skin.alpha(ink, mix(0.08, 0.07, isLight));\n    }\n\n    // Quiet-meter contrast & desaturation (applied across dark/light themes and Flat/3D wells).\n    int mInt = int(clamp(meterIntensity + 0.5, 0.0, 2.0));\n    if (refreshAlpha || intensityChanged) {\n        float desatAmt = (mInt == 2) ? 0.80 : ((mInt == 1) ? 0.52 : 0.0);\n        float ovDesatAmt = (mInt == 2) ? 0.82 : ((mInt == 1) ? 0.55 : 0.0);\n        meterAlpha = (mInt == 2) ? 0.25 : ((mInt == 1) ? 0.48 : 1.0);\n        meterAccent = skin.mixOk(accent, ink, desatAmt);\n        meterOverload = skin.mixOk(overloadCol, ink, ovDesatAmt);\n    }\n    float relScale = (mInt == 2) ? 0.40 : ((mInt == 1) ? 0.625 : 1.0);\n\n    // Artist photo swap & duplicate-cover detection.\n    showArtistUpperLeft = (int(upperLeftDefault + 0.5) == 1) != coverSwapped;\n    hasArtistPhoto = !(sameColor(artist0, art0) && sameColor(artist1, art1) &&\n                       sameColor(artist2, art2) && sameColor(artist3, art3) &&\n                       sameColor(artistAccent, artAccent) && abs(artistAspect - artAspect) < 0.005);\n\n    // Leading zero for single-digit track numbers (e.g. 1-01).\n    trackPad = (track.number > 0.5 && track.number < 9.5) ? \"0\" : \"\";\n\n    // Overload & L/R RMS dB meters (strictly dt-driven; skipped when hidden).\n    bool levelsOn = showLevelMeters > 0.5;\n    if (!levelsOn) {\n        if (showLvlsChanged) {\n            clip = 0.0; dispL = 0.0; dispR = 0.0; peakL = 0.0; peakR = 0.0;\n        }\n    } else if (dt > 0.0) {\n        clip = max(clip - dt * 1.6 * relScale, overload ? 1.0 : 0.0);\n        if (clip < 0.002) {\n            clip = 0.0;\n        }\n\n        float rawL = playing ? clamp((8.686 * log(max(levelL, 0.00001)) + 48.0) / 48.0, 0.0, 1.0) : 0.0;\n        float rawR = playing ? clamp((8.686 * log(max(levelR, 0.00001)) + 48.0) / 48.0, 0.0, 1.0) : 0.0;\n        float att = min(dt * 28.0, 1.0);\n        float rel = min(dt * 6.5 * relScale, 1.0);\n        dispL = rawL > dispL ? mix(dispL, rawL, att) : mix(dispL, rawL, rel);\n        dispR = rawR > dispR ? mix(dispR, rawR, att) : mix(dispR, rawR, rel);\n        if (dispL < 0.003 && rawL == 0.0) { dispL = 0.0; }\n        if (dispR < 0.003 && rawR == 0.0) { dispR = 0.0; }\n\n        peakL = max(max(peakL - dt * 0.28 * relScale, dispL), 0.0);\n        peakR = max(max(peakR - dt * 0.28 * relScale, dispR), 0.0);\n        if (peakL < 0.003 && dispL == 0.0) { peakL = 0.0; }\n        if (peakR < 0.003 && dispR == 0.0) { peakR = 0.0; }\n    }\n\n    // Hybrid soft-AGC reference: quiet intros sit lower while normal/loud tracks fill cleanly.\n    sref = max(skin.decay(playing ? peakmax : 0.0, 0.996), 0.25);\n\n    int artMode = int(artistPhoto + 0.5);\n    if (bandsChanged || artChanged || (artPhotoChanged && artMode == 2)) {\n        for (int i = 0; i < 64; i++) {\n            barVal[i] = 0.0;\n            peakVal[i] = 0.0;\n            peakHold[i] = 0.0;\n            peakVel[i] = 0.0;\n        }\n    }\n\n    // Spectrum band aggregation, bar ballistics & peak-hold gravity (strictly dt-driven).\n    if (artMode != 2 && dt > 0.0) {\n        int nBands = int(clamp(spectrumBands + 0.5, 10.0, 64.0));\n        float binsPerBand = 64.0 / float(nBands);\n        float attSpec = min(dt * 40.0, 1.0);\n        float relSpec = min(dt * 5.5 * relScale, 1.0);\n        float pkAccel = 2.8 * relScale;\n        float holdSec = max(spectrumPeakHold, 0.0);\n        bool peaksOn = holdSec >= 0.05;\n\n        for (int i = 0; i < 64; i++) {\n            if (i >= nBands) {\n                break;\n            }\n            float fStart = float(i) * binsPerBand;\n            float fEnd = fStart + binsPerBand;\n            int b0 = int(floor(fStart));\n            float sumVal = 0.0;\n            float sumW = 0.0;\n            for (int j = 0; j < 8; j++) {\n                int b = b0 + j;\n                if (b >= 64 || float(b) >= fEnd) {\n                    break;\n                }\n                float ov = min(float(b + 1), fEnd) - max(float(b), fStart);\n                if (ov > 0.0) {\n                    sumVal += spectrum[b] * ov;\n                    sumW += ov;\n                }\n            }\n            float avg = sumW > 0.0 ? (sumVal / sumW) : 0.0;\n            float target = playing ? pow(clamp((avg / sref - 0.06) / 0.94, 0.0, 1.0), 0.85) : 0.0;\n\n            float cur = barVal[i];\n            float nextBar = target > cur ? mix(cur, target, attSpec) : mix(cur, target, relSpec);\n            if (nextBar < 0.002 && target == 0.0) {\n                nextBar = 0.0;\n            }\n            barVal[i] = nextBar;\n\n            if (!peaksOn) {\n                peakVal[i] = 0.0;\n                peakHold[i] = 0.0;\n                peakVel[i] = 0.0;\n            } else if (nextBar >= peakVal[i]) {\n                peakVal[i] = nextBar;\n                peakHold[i] = holdSec;\n                peakVel[i] = 0.0;\n            } else if (peakHold[i] > 0.0) {\n                peakHold[i] = max(0.0, peakHold[i] - dt);\n            } else {\n                float vel = peakVel[i] + pkAccel * dt;\n                float nextPk = peakVal[i] - vel * dt;\n                if (nextPk <= nextBar) {\n                    nextPk = nextBar;\n                    vel = 0.0;\n                }\n                if (nextPk < 0.002 && nextBar == 0.0) {\n                    nextPk = 0.0;\n                    vel = 0.0;\n                }\n                peakVel[i] = vel;\n                peakVal[i] = nextPk;\n            }\n        }\n    }\n}\n\nvoid onTap(Tap t) {\n    if (t.node == nodes.ratingBtn) {\n        ratingOpen = !ratingOpen;\n        linkedOpen = false;\n        skin.haptic(\"tick\");\n    } else if (t.node == nodes.linkedBtn) {\n        linkedOpen = !linkedOpen;\n        ratingOpen = false;\n        skin.haptic(\"tick\");\n    } else if (t.node == nodes.coverSwapBtn) {\n        coverSwapped = !coverSwapped;\n        skin.haptic(\"tick\");\n    } else if (t.node == nodes.dismissOverlay || t.node == nodes.closeRating || t.node == nodes.closeLinked) {\n        ratingOpen = false;\n        linkedOpen = false;\n        skin.haptic(\"tick\");\n    }\n}\n",
   "styles": {
     "sectionCap": {
       "font": "inter",
@@ -24,15 +126,7 @@
       "weight": 600,
       "lineHeight": 16,
       "tracking": 1.2,
-      "color": "=soft",
-      "lines": 1
-    },
-    "timeText": {
-      "font": "inter",
-      "size": 13,
-      "weight": 500,
-      "lineHeight": 18,
-      "color": "=soft",
+      "color": "=mutedCol",
       "lines": 1
     },
     "readoutText": {
@@ -40,11 +134,304 @@
       "size": 15,
       "weight": 500,
       "lineHeight": 20,
-      "color": "=soft",
+      "color": "=mutedCol",
       "lines": 1
     }
   },
   "parts": {
+    "outsetBevel": {
+      "type": "box",
+      "with": {
+        "down": "=pressed",
+        "face": "=bevelFace",
+        "faceHover": "=bevelFaceHover"
+      },
+      "style": {
+        "position": "absolute",
+        "left": 0,
+        "right": 0,
+        "top": 0,
+        "bottom": 0,
+        "flexDirection": "column"
+      },
+      "children": [
+        {
+          "type": "box",
+          "fill": "=$down ? bevelLo : bevelHi",
+          "style": { "height": 2, "flexDirection": "column" },
+          "children": [
+            {
+              "type": "box",
+              "fill": "=$down ? bevelLo : bevelHi",
+              "style": { "height": 1, "flexDirection": "row" },
+              "children": [
+                { "type": "box", "fill": "=$down ? bevelLo : bevelHi", "style": { "flex": 1, "height": 1 } },
+                { "type": "box", "fill": "=$down ? bevelHi : bevelLo", "style": { "width": 1, "height": 1 } }
+              ]
+            },
+            {
+              "type": "box",
+              "fill": "=$down ? bevelLoInner : bevelHiInner",
+              "style": { "height": 1, "flexDirection": "row" },
+              "children": [
+                { "type": "box", "fill": "=$down ? bevelLo : bevelHi", "style": { "width": 1, "height": 1 } },
+                { "type": "box", "fill": "=$down ? bevelLoInner : bevelHiInner", "style": { "flex": 1, "height": 1 } },
+                { "type": "box", "fill": "=$down ? bevelHiInner : bevelLoInner", "style": { "width": 1, "height": 1 } },
+                { "type": "box", "fill": "=$down ? bevelHi : bevelLo", "style": { "width": 1, "height": 1 } }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "box",
+          "style": { "flex": 1, "flexDirection": "row" },
+          "children": [
+            {
+              "type": "box",
+              "fill": "=$down ? bevelLo : bevelHi",
+              "style": { "width": 2, "height": "100%", "flexDirection": "row" },
+              "children": [
+                { "type": "box", "fill": "=$down ? bevelLo : bevelHi", "style": { "width": 1, "height": "100%" } },
+                { "type": "box", "fill": "=$down ? bevelLoInner : bevelHiInner", "style": { "width": 1, "height": "100%" } }
+              ]
+            },
+            {
+              "type": "box",
+              "fill": "$face",
+              "hovered": { "fill": "$faceHover" },
+              "transition": { "fill": 0.15 },
+              "style": { "flex": 1, "height": "100%" }
+            },
+            {
+              "type": "box",
+              "fill": "=$down ? bevelHi : bevelLo",
+              "style": { "width": 2, "height": "100%", "flexDirection": "row" },
+              "children": [
+                { "type": "box", "fill": "=$down ? bevelHiInner : bevelLoInner", "style": { "width": 1, "height": "100%" } },
+                { "type": "box", "fill": "=$down ? bevelHi : bevelLo", "style": { "width": 1, "height": "100%" } }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "box",
+          "fill": "=$down ? bevelHi : bevelLo",
+          "style": { "height": 2, "flexDirection": "column" },
+          "children": [
+            {
+              "type": "box",
+              "fill": "=$down ? bevelHiInner : bevelLoInner",
+              "style": { "height": 1, "flexDirection": "row" },
+              "children": [
+                { "type": "box", "fill": "=$down ? bevelLo : bevelHi", "style": { "width": 1, "height": 1 } },
+                { "type": "box", "fill": "=$down ? bevelLoInner : bevelHiInner", "style": { "width": 1, "height": 1 } },
+                { "type": "box", "fill": "=$down ? bevelHiInner : bevelLoInner", "style": { "flex": 1, "height": 1 } },
+                { "type": "box", "fill": "=$down ? bevelHi : bevelLo", "style": { "width": 1, "height": 1 } }
+              ]
+            },
+            {
+              "type": "box",
+              "fill": "=$down ? bevelHi : bevelLo",
+              "style": { "height": 1, "flexDirection": "row" },
+              "children": [
+                { "type": "box", "fill": "=$down ? bevelLo : bevelHi", "style": { "width": 1, "height": 1 } },
+                { "type": "box", "fill": "=$down ? bevelHi : bevelLo", "style": { "flex": 1, "height": 1 } }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "outsetBevelStatic": {
+      "type": "box",
+      "with": {
+        "face": "=bevelFace"
+      },
+      "style": {
+        "position": "absolute",
+        "left": 0,
+        "right": 0,
+        "top": 0,
+        "bottom": 0,
+        "flexDirection": "column"
+      },
+      "children": [
+        {
+          "type": "box",
+          "fill": "=bevelHi",
+          "style": { "height": 2, "flexDirection": "column" },
+          "children": [
+            {
+              "type": "box",
+              "fill": "=bevelHi",
+              "style": { "height": 1, "flexDirection": "row" },
+              "children": [
+                { "type": "box", "fill": "=bevelHi", "style": { "flex": 1, "height": 1 } },
+                { "type": "box", "fill": "=bevelLo", "style": { "width": 1, "height": 1 } }
+              ]
+            },
+            {
+              "type": "box",
+              "fill": "=bevelHiInner",
+              "style": { "height": 1, "flexDirection": "row" },
+              "children": [
+                { "type": "box", "fill": "=bevelHi", "style": { "width": 1, "height": 1 } },
+                { "type": "box", "fill": "=bevelHiInner", "style": { "flex": 1, "height": 1 } },
+                { "type": "box", "fill": "=bevelLoInner", "style": { "width": 1, "height": 1 } },
+                { "type": "box", "fill": "=bevelLo", "style": { "width": 1, "height": 1 } }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "box",
+          "style": { "flex": 1, "flexDirection": "row" },
+          "children": [
+            {
+              "type": "box",
+              "fill": "=bevelHi",
+              "style": { "width": 2, "height": "100%", "flexDirection": "row" },
+              "children": [
+                { "type": "box", "fill": "=bevelHi", "style": { "width": 1, "height": "100%" } },
+                { "type": "box", "fill": "=bevelHiInner", "style": { "width": 1, "height": "100%" } }
+              ]
+            },
+            { "type": "box", "fill": "$face", "style": { "flex": 1, "height": "100%" } },
+            {
+              "type": "box",
+              "fill": "=bevelLo",
+              "style": { "width": 2, "height": "100%", "flexDirection": "row" },
+              "children": [
+                { "type": "box", "fill": "=bevelLoInner", "style": { "width": 1, "height": "100%" } },
+                { "type": "box", "fill": "=bevelLo", "style": { "width": 1, "height": "100%" } }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "box",
+          "fill": "=bevelLo",
+          "style": { "height": 2, "flexDirection": "column" },
+          "children": [
+            {
+              "type": "box",
+              "fill": "=bevelLoInner",
+              "style": { "height": 1, "flexDirection": "row" },
+              "children": [
+                { "type": "box", "fill": "=bevelHi", "style": { "width": 1, "height": 1 } },
+                { "type": "box", "fill": "=bevelHiInner", "style": { "width": 1, "height": 1 } },
+                { "type": "box", "fill": "=bevelLoInner", "style": { "flex": 1, "height": 1 } },
+                { "type": "box", "fill": "=bevelLo", "style": { "width": 1, "height": 1 } }
+              ]
+            },
+            {
+              "type": "box",
+              "fill": "=bevelLo",
+              "style": { "height": 1, "flexDirection": "row" },
+              "children": [
+                { "type": "box", "fill": "=bevelHi", "style": { "width": 1, "height": 1 } },
+                { "type": "box", "fill": "=bevelLo", "style": { "flex": 1, "height": 1 } }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "insetBevel": {
+      "type": "box",
+      "with": {
+        "well": "=bevelWell"
+      },
+      "style": {
+        "position": "absolute",
+        "left": 0,
+        "right": 0,
+        "top": 0,
+        "bottom": 0,
+        "flexDirection": "column"
+      },
+      "children": [
+        {
+          "type": "box",
+          "fill": "=bevelLo",
+          "style": { "height": 2, "flexDirection": "column" },
+          "children": [
+            {
+              "type": "box",
+              "fill": "=bevelLo",
+              "style": { "height": 1, "flexDirection": "row" },
+              "children": [
+                { "type": "box", "fill": "=bevelLo", "style": { "flex": 1, "height": 1 } },
+                { "type": "box", "fill": "=bevelHi", "style": { "width": 1, "height": 1 } }
+              ]
+            },
+            {
+              "type": "box",
+              "fill": "=bevelLoInner",
+              "style": { "height": 1, "flexDirection": "row" },
+              "children": [
+                { "type": "box", "fill": "=bevelLo", "style": { "width": 1, "height": 1 } },
+                { "type": "box", "fill": "=bevelLoInner", "style": { "flex": 1, "height": 1 } },
+                { "type": "box", "fill": "=bevelHiInner", "style": { "width": 1, "height": 1 } },
+                { "type": "box", "fill": "=bevelHi", "style": { "width": 1, "height": 1 } }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "box",
+          "style": { "flex": 1, "flexDirection": "row" },
+          "children": [
+            {
+              "type": "box",
+              "fill": "=bevelLo",
+              "style": { "width": 2, "height": "100%", "flexDirection": "row" },
+              "children": [
+                { "type": "box", "fill": "=bevelLo", "style": { "width": 1, "height": "100%" } },
+                { "type": "box", "fill": "=bevelLoInner", "style": { "width": 1, "height": "100%" } }
+              ]
+            },
+            { "type": "box", "fill": "$well", "style": { "flex": 1, "height": "100%" } },
+            {
+              "type": "box",
+              "fill": "=bevelHi",
+              "style": { "width": 2, "height": "100%", "flexDirection": "row" },
+              "children": [
+                { "type": "box", "fill": "=bevelHiInner", "style": { "width": 1, "height": "100%" } },
+                { "type": "box", "fill": "=bevelHi", "style": { "width": 1, "height": "100%" } }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "box",
+          "fill": "=bevelHi",
+          "style": { "height": 2, "flexDirection": "column" },
+          "children": [
+            {
+              "type": "box",
+              "fill": "=bevelHiInner",
+              "style": { "height": 1, "flexDirection": "row" },
+              "children": [
+                { "type": "box", "fill": "=bevelLo", "style": { "width": 1, "height": 1 } },
+                { "type": "box", "fill": "=bevelLoInner", "style": { "width": 1, "height": 1 } },
+                { "type": "box", "fill": "=bevelHiInner", "style": { "flex": 1, "height": 1 } },
+                { "type": "box", "fill": "=bevelHi", "style": { "width": 1, "height": 1 } }
+              ]
+            },
+            {
+              "type": "box",
+              "fill": "=bevelHi",
+              "style": { "height": 1, "flexDirection": "row" },
+              "children": [
+                { "type": "box", "fill": "=bevelLo", "style": { "width": 1, "height": 1 } },
+                { "type": "box", "fill": "=bevelHi", "style": { "flex": 1, "height": 1 } }
+              ]
+            }
+          ]
+        }
+      ]
+    },
     "ctrlKey": {
       "type": "button",
       "with": {
@@ -53,6 +440,7 @@
         "icon": "more",
         "color": "=ink"
       },
+      "fill": "#00000000",
       "style": {
         "width": "$size",
         "height": "$size",
@@ -61,9 +449,15 @@
       },
       "children": [
         {
+          "use": "outsetBevel",
+          "when": "=surfaceStyle == 1"
+        },
+        {
           "type": "icon",
           "icon": "$icon",
           "color": "$color",
+          "translateX": "=(surfaceStyle == 1 && pressed) ? 1.0 : 0.0",
+          "translateY": "=(surfaceStyle == 1 && pressed) ? 1.0 : 0.0",
           "style": {
             "width": "$iconSize",
             "height": "$iconSize"
@@ -85,13 +479,13 @@
         "icon": "more",
         "iconSize": 18
       },
-      "fill": "=skin.alpha(ink, 0.06)",
-      "stroke": "=skin.alpha(ink, 0.22)",
+      "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.06)",
+      "stroke": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.22)",
       "strokeWidth": 1,
-      "radius": 6,
+      "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
       "hovered": {
-        "stroke": "=accent",
-        "fill": "=skin.alpha(accent, 0.16)"
+        "stroke": "=surfaceStyle == 1 ? #00000000 : accent",
+        "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(accent, 0.16)"
       },
       "transition": 0.15,
       "style": {
@@ -102,9 +496,15 @@
       },
       "children": [
         {
+          "use": "outsetBevel",
+          "when": "=surfaceStyle == 1"
+        },
+        {
           "type": "icon",
           "icon": "$icon",
           "color": "=ink",
+          "translateX": "=(surfaceStyle == 1 && pressed) ? 1.0 : 0.0",
+          "translateY": "=(surfaceStyle == 1 && pressed) ? 1.0 : 0.0",
           "style": {
             "width": "$iconSize",
             "height": "$iconSize"
@@ -121,44 +521,61 @@
         "iconSize": 17,
         "active": "=shuffled"
       },
-      "fill": "=skin.alpha(ink, 0.06)",
-      "stroke": "=skin.alpha(ink, 0.22)",
+      "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.06)",
+      "stroke": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.22)",
       "strokeWidth": 1,
-      "radius": 6,
+      "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
       "hovered": {
-        "stroke": "=accent",
-        "fill": "=skin.alpha(accent, 0.16)"
+        "stroke": "=surfaceStyle == 1 ? #00000000 : accent",
+        "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(accent, 0.16)"
       },
       "transition": 0.15,
       "style": {
         "width": "$width",
         "height": "$height",
-        "flexDirection": "row",
         "alignItems": "center",
-        "justifyContent": "center",
-        "gap": 6
+        "justifyContent": "center"
       },
       "children": [
         {
-          "type": "icon",
-          "icon": "$icon",
-          "color": "=ink",
-          "style": {
-            "width": "$iconSize",
-            "height": "$iconSize"
-          }
+          "use": "outsetBevel",
+          "when": "=surfaceStyle == 1"
         },
         {
           "type": "box",
-          "radius": 1,
-          "fill": "=$active ? accent : skin.alpha(ink, 0.18)",
-          "transition": {
-            "fill": 0.15
-          },
+          "translateX": "=(surfaceStyle == 1 && pressed) ? 1.0 : 0.0",
+          "translateY": "=(surfaceStyle == 1 && pressed) ? 1.0 : 0.0",
           "style": {
-            "width": 5,
-            "height": 5
-          }
+            "flexDirection": "row",
+            "alignItems": "center",
+            "justifyContent": "center",
+            "gap": 6
+          },
+          "children": [
+            {
+              "type": "icon",
+              "icon": "$icon",
+              "color": "=ink",
+              "style": {
+                "width": "$iconSize",
+                "height": "$iconSize"
+              }
+            },
+            {
+              "type": "box",
+              "radius": 1,
+              "fill": "=$active ? ledOn : skin.alpha(ink, 0.18)",
+              "stroke": "=isLight > 0.5 ? skin.alpha(ink, 0.28) : #00000000",
+              "strokeWidth": 1,
+              "transition": {
+                "fill": 0.15
+              },
+              "style": {
+                "width": 5,
+                "height": 5
+              }
+            }
+          ]
         }
       ]
     },
@@ -172,10 +589,10 @@
       },
       "action": "$act",
       "label": "$text",
-      "fill": "=rating == $val ? accent : skin.alpha(ink, 0.08)",
-      "radius": 6,
+      "fill": "=surfaceStyle == 1 ? #00000000 : (rating == $val ? accent : skin.alpha(ink, 0.08))",
+      "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
       "hovered": {
-        "fill": "=rating == $val ? accent : skin.alpha(ink, 0.18)"
+        "fill": "=surfaceStyle == 1 ? #00000000 : (rating == $val ? accent : skin.alpha(ink, 0.18))"
       },
       "transition": 0.15,
       "style": {
@@ -187,6 +604,15 @@
       },
       "children": [
         {
+          "use": "outsetBevel",
+          "when": "=surfaceStyle == 1",
+          "with": {
+            "down": "=rating == $val || pressed",
+            "face": "=rating == $val ? accent : bevelFace",
+            "faceHover": "=rating == $val ? accent : bevelFaceHover"
+          }
+        },
+        {
           "type": "text",
           "text": "$text",
           "font": "inter",
@@ -194,7 +620,9 @@
           "weight": 600,
           "lineHeight": 18,
           "lines": 1,
-          "color": "=rating == $val ? bgDeep : ink"
+          "translateX": "=(surfaceStyle == 1 && (rating == $val || pressed)) ? 1.0 : 0.0",
+          "translateY": "=(surfaceStyle == 1 && (rating == $val || pressed)) ? 1.0 : 0.0",
+          "color": "=rating == $val ? onAccent : ink"
         }
       ]
     },
@@ -207,10 +635,10 @@
       "when": "=rating == $val",
       "action": "$act",
       "label": "Clear rating",
-      "fill": "=skin.alpha(ink, 0.08)",
-      "radius": 6,
+      "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.08)",
+      "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
       "hovered": {
-        "fill": "=skin.alpha(ink, 0.18)"
+        "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.18)"
       },
       "transition": 0.15,
       "style": {
@@ -221,6 +649,10 @@
       },
       "children": [
         {
+          "use": "outsetBevel",
+          "when": "=surfaceStyle == 1"
+        },
+        {
           "type": "text",
           "text": "Unrated",
           "font": "inter",
@@ -228,7 +660,9 @@
           "weight": 500,
           "lineHeight": 18,
           "lines": 1,
-          "color": "=soft",
+          "translateX": "=(surfaceStyle == 1 && pressed) ? 1.0 : 0.0",
+          "translateY": "=(surfaceStyle == 1 && pressed) ? 1.0 : 0.0",
+          "color": "=mutedCol",
           "hovered": {
             "color": "=ink"
           }
@@ -239,7 +673,7 @@
       "type": "button",
       "action": "menu",
       "fill": "#00000000",
-      "radius": 6,
+      "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
       "hovered": {
         "fill": "=skin.alpha(ink, 0.10)"
       },
@@ -271,7 +705,7 @@
           "weight": 400,
           "lineHeight": 16,
           "lines": 1,
-          "color": "=soft"
+          "color": "=mutedCol"
         }
       ]
     },
@@ -305,7 +739,7 @@
         {
           "type": "button",
           "action": "play",
-          "radius": 6,
+          "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
           "fill": "#00000000",
           "hovered": {
             "fill": "=skin.alpha(ink, 0.08)"
@@ -390,7 +824,7 @@
                   "weight": 400,
                   "lineHeight": 15,
                   "lines": 1,
-                  "color": "=soft"
+                  "color": "=mutedCol"
                 }
               ]
             },
@@ -407,7 +841,7 @@
                   "type": "icon",
                   "icon": "button-dj",
                   "when": "=item.byDj",
-                  "color": "=accent",
+                  "color": "=ink",
                   "style": {
                     "width": 12,
                     "height": 12
@@ -431,7 +865,7 @@
                       "weight": 600,
                       "lineHeight": 14,
                       "lines": 1,
-                      "color": "=soft",
+                      "color": "=mutedCol",
                       "current": {
                         "color": "=accent"
                       },
@@ -447,7 +881,7 @@
                       "weight": 400,
                       "lineHeight": 14,
                       "lines": 1,
-                      "color": "=soft"
+                      "color": "=mutedCol"
                     }
                   ]
                 }
@@ -504,9 +938,10 @@
         "bleed": true,
         "density": 1,
         "uniforms": {
-          "bg": "=bg",
+          "bgTop": "=bgTop",
           "bgDeep": "=bgDeep",
-          "accent": "=accent"
+          "accent": "=accent",
+          "isLight": "=isLight"
         },
         "style": {
           "position": "absolute",
@@ -538,12 +973,16 @@
             "alignItems": "center",
             "gap": 18,
             "paddingHorizontal": 20,
+            "paddingVertical": 14
+          },
+          "styleRegular": {
             "paddingVertical": 20
           }
         },
         "children": [
           {
             "type": "box",
+            "when": "=artistPhoto != 2",
             "style": {
               "flex": 1,
               "minHeight": 0,
@@ -567,51 +1006,207 @@
             },
             "children": [
               {
-                "type": "art",
-                "image": "cover",
-                "fit": "cover",
-                "radius": 6,
-                "contain": true,
-                "containAlign": "center",
+                "type": "box",
+                "when": "=artistPhoto != 1",
+                "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
                 "style": {
                   "aspectRatio": 1,
                   "flex": 1,
                   "minHeight": 72,
                   "width": "100%",
                   "maxHeight": 216,
-                  "flexShrink": 1
+                  "flexShrink": 1,
+                  "padding": 2,
+                  "alignItems": "center",
+                  "justifyContent": "center"
                 },
                 "landscape": {
-                  "containAlign": "center start",
                   "style": {
                     "flex": 0,
                     "maxHeight": 350
                   }
-                }
+                },
+                "children": [
+                  {
+                    "use": "insetBevel",
+                    "when": "=surfaceStyle == 1"
+                  },
+                  {
+                    "type": "art",
+                    "image": "cover",
+                    "fit": "cover",
+                    "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+                    "contain": true,
+                    "containAlign": "center",
+                    "style": {
+                      "width": "100%",
+                      "height": "100%",
+                      "aspectRatio": 1
+                    },
+                    "landscape": {
+                      "containAlign": "center start"
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "box",
+                "as": "coverSwapBtn",
+                "role": "button",
+                "cursor": "pointer",
+                "label": "Swap cover and artist photo",
+                "when": "=artistPhoto == 1",
+                "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+                "style": {
+                  "aspectRatio": 1,
+                  "flex": 1,
+                  "minHeight": 72,
+                  "width": "100%",
+                  "maxHeight": 216,
+                  "flexShrink": 1,
+                  "padding": 2,
+                  "alignItems": "center",
+                  "justifyContent": "center"
+                },
+                "landscape": {
+                  "style": {
+                    "flex": 0,
+                    "maxHeight": 350
+                  }
+                },
+                "children": [
+                  {
+                    "use": "insetBevel",
+                    "when": "=surfaceStyle == 1"
+                  },
+                  {
+                    "type": "art",
+                    "image": "cover",
+                    "fit": "contain",
+                    "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+                    "contain": true,
+                    "containAlign": "center",
+                    "when": "=!showArtistUpperLeft",
+                    "style": {
+                      "width": "100%",
+                      "height": "100%",
+                      "aspectRatio": "art"
+                    }
+                  },
+                  {
+                    "type": "art",
+                    "image": "artist",
+                    "waitFor": "artist",
+                    "fit": "contain",
+                    "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+                    "contain": true,
+                    "containAlign": "center",
+                    "when": "=showArtistUpperLeft",
+                    "style": {
+                      "width": "100%",
+                      "height": "100%",
+                      "aspectRatio": "art"
+                    }
+                  },
+                  {
+                    "type": "box",
+                    "fill": "=isLight > 0.5 ? skin.alpha(bgTop, 0.88) : skin.alpha(#000000, 0.68)",
+                    "stroke": "=skin.alpha(ink, 0.24)",
+                    "strokeWidth": 1,
+                    "radius": "=surfaceStyle == 1 ? 0.0 : 4.0",
+                    "opacity": 0,
+                    "hovered": {
+                      "opacity": 1
+                    },
+                    "transition": {
+                      "opacity": 0.15
+                    },
+                    "style": {
+                      "position": "absolute",
+                      "right": 8,
+                      "bottom": 8,
+                      "flexDirection": "row",
+                      "alignItems": "center",
+                      "gap": 5,
+                      "paddingHorizontal": 8,
+                      "paddingVertical": 4
+                    },
+                    "children": [
+                      {
+                        "type": "path",
+                        "d": "M7 7h11l-3-3M17 17H6l3 3",
+                        "viewBox": [24, 24],
+                        "stroke": "=ink",
+                        "strokeWidth": 2,
+                        "style": {
+                          "width": 12,
+                          "height": 12
+                        }
+                      },
+                      {
+                        "type": "text",
+                        "text": "Artist",
+                        "when": "=!showArtistUpperLeft",
+                        "font": "inter",
+                        "size": 11,
+                        "weight": 600,
+                        "lineHeight": 14,
+                        "lines": 1,
+                        "color": "=ink"
+                      },
+                      {
+                        "type": "text",
+                        "text": "Cover",
+                        "when": "=showArtistUpperLeft",
+                        "font": "inter",
+                        "size": 11,
+                        "weight": 600,
+                        "lineHeight": 14,
+                        "lines": 1,
+                        "color": "=ink"
+                      }
+                    ]
+                  }
+                ]
               },
               {
                 "type": "box",
                 "style": {
                   "width": "100%",
-                  "height": 76,
+                  "height": 92,
                   "flexDirection": "column",
-                  "flexShrink": 0
+                  "flexShrink": 0,
+                  "paddingHorizontal": 10,
+                  "paddingTop": 10,
+                  "paddingBottom": 8
                 },
                 "landscape": {
                   "style": {
                     "flex": 1,
-                    "minHeight": 140,
-                    "maxHeight": 220
+                    "minHeight": 148,
+                    "maxHeight": 224
                   }
                 },
                 "children": [
                   {
+                    "use": "insetBevel",
+                    "when": "=surfaceStyle == 1"
+                  },
+                  {
                     "type": "shader",
                     "shader": "spectrum",
+                    "data": {
+                      "specData": ["barVal", "peakVal"]
+                    },
                     "uniforms": {
-                      "sref": "=sref",
-                      "accent": "=accent",
-                      "ink": "=ink"
+                      "activeBands": "=spectrumBands",
+                      "showPeaks": "=spectrumPeakHold >= 0.05 ? 1.0 : 0.0",
+                      "segMode": "=surfaceStyle >= 0.5 ? 1.0 : 0.0",
+                      "bgTop": "=bgTop",
+                      "accent": "=meterAccent",
+                      "ink": "=ink",
+                      "isLight": "=isLight",
+                      "meterAlpha": "=meterAlpha"
                     },
                     "style": {
                       "flex": 1,
@@ -629,7 +1224,7 @@
                     "style": {
                       "width": "100%",
                       "height": 16,
-                      "marginTop": 4,
+                      "marginTop": 6,
                       "flexDirection": "row",
                       "justifyContent": "space-between",
                       "alignItems": "center",
@@ -696,6 +1291,151 @@
           },
           {
             "type": "box",
+            "when": "=artistPhoto == 2",
+            "style": {
+              "flex": 0,
+              "height": 150,
+              "width": "100%",
+              "flexDirection": "row",
+              "justifyContent": "center",
+              "alignItems": "center",
+              "gap": 12
+            },
+            "landscape": {
+              "style": {
+                "flex": 0,
+                "width": "42%",
+                "maxWidth": 420,
+                "minWidth": 180,
+                "height": "100%",
+                "flexDirection": "column",
+                "justifyContent": "center",
+                "alignItems": "center",
+                "flexShrink": 1,
+                "gap": 14
+              }
+            },
+            "children": [
+              {
+                "type": "box",
+                "style": {
+                  "flex": 1,
+                  "minWidth": 0,
+                  "minHeight": 0,
+                  "width": "100%",
+                  "height": "100%",
+                  "padding": 2,
+                  "alignItems": "center",
+                  "justifyContent": "center"
+                },
+                "children": [
+                  {
+                    "type": "art",
+                    "image": "cover",
+                    "fit": "contain",
+                    "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+                    "contain": true,
+                    "containAlign": "center",
+                    "style": {
+                      "width": "100%",
+                      "height": "100%",
+                      "aspectRatio": "art"
+                    },
+                    "children": [
+                      {
+                        "use": "insetBevel",
+                        "when": "=surfaceStyle == 1",
+                        "with": {
+                          "well": "#00000000"
+                        },
+                        "style": {
+                          "left": -2,
+                          "right": -2,
+                          "top": -2,
+                          "bottom": -2
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "box",
+                "style": {
+                  "flex": 1,
+                  "minWidth": 0,
+                  "minHeight": 0,
+                  "width": "100%",
+                  "height": "100%",
+                  "padding": 2,
+                  "alignItems": "center",
+                  "justifyContent": "center"
+                },
+                "children": [
+                  {
+                    "type": "art",
+                    "image": "artist",
+                    "waitFor": "artist",
+                    "fit": "contain",
+                    "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+                    "contain": true,
+                    "containAlign": "center",
+                    "when": "=hasArtistPhoto",
+                    "style": {
+                      "width": "100%",
+                      "height": "100%",
+                      "aspectRatio": "art"
+                    },
+                    "children": [
+                      {
+                        "use": "insetBevel",
+                        "when": "=surfaceStyle == 1",
+                        "with": {
+                          "well": "#00000000"
+                        },
+                        "style": {
+                          "left": -2,
+                          "right": -2,
+                          "top": -2,
+                          "bottom": -2
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "type": "box",
+                    "when": "=!hasArtistPhoto",
+                    "fill": "=artPlaceholder",
+                    "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+                    "contain": true,
+                    "containAlign": "center",
+                    "style": {
+                      "width": "100%",
+                      "height": "100%",
+                      "aspectRatio": 1
+                    },
+                    "children": [
+                      {
+                        "use": "insetBevel",
+                        "when": "=surfaceStyle == 1",
+                        "with": {
+                          "well": "#00000000"
+                        },
+                        "style": {
+                          "left": -2,
+                          "right": -2,
+                          "top": -2,
+                          "bottom": -2
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "type": "box",
             "style": {
               "flex": 0,
               "flexShrink": 0,
@@ -705,7 +1445,7 @@
               "gap": 10
             },
             "styleRegular": {
-              "gap": 12
+              "gap": 10
             },
             "landscape": {
               "style": {
@@ -714,17 +1454,31 @@
                 "height": "100%",
                 "justifyContent": "space-between",
                 "gap": 6
+              },
+              "styleRegular": {
+                "gap": 10
               }
             },
             "children": [
               {
                 "type": "box",
-                "baselineGrid": 4,
                 "style": {
                   "width": "100%",
+                  "paddingHorizontal": 10,
+                  "paddingTop": 8,
+                  "paddingBottom": 12,
                   "gap": 0
                 },
+                "styleRegular": {
+                  "paddingHorizontal": 14,
+                  "paddingTop": 10,
+                  "paddingBottom": 16
+                },
                 "children": [
+                  {
+                    "use": "insetBevel",
+                    "when": "=surfaceStyle == 1"
+                  },
                   {
                     "type": "text",
                     "text": "{title}",
@@ -742,95 +1496,309 @@
                     }
                   },
                   {
-                    "type": "text",
-                    "text": "{artist}",
-                    "links": {
-                      "hoverColor": "=accent"
-                    },
-                    "font": "inter",
-                    "size": 20,
-                    "weight": 500,
-                    "lineHeight": 28,
-                    "step": 40,
-                    "lines": 2,
-                    "align": "right",
-                    "color": "=soft",
-                    "style": {
-                      "width": "100%"
-                    },
-                    "landscape": {
-                      "size": 22
-                    }
-                  },
-                  {
-                    "type": "text",
-                    "text": "{album}",
-                    "links": {
-                      "hoverColor": "=accent"
-                    },
-                    "font": "inter",
-                    "size": 18,
-                    "weight": 400,
-                    "lineHeight": 26,
-                    "step": 28,
-                    "lines": 2,
-                    "align": "right",
-                    "color": "=soft",
-                    "style": {
-                      "width": "100%"
-                    },
-                    "landscape": {
-                      "size": 20
-                    }
-                  },
-                  {
                     "type": "box",
                     "style": {
                       "flexDirection": "row",
-                      "justifyContent": "flex-end",
-                      "alignItems": "baseline",
-                      "gap": 8,
+                      "alignItems": "flex-end",
+                      "gap": 14,
                       "width": "100%",
-                      "minWidth": 0
+                      "marginTop": 8
+                    },
+                    "styleRegular": {
+                      "marginTop": 12
                     },
                     "children": [
                       {
-                        "type": "text",
-                        "text": "#[{discNumber}-][{=trackPad}]{trackNumber}",
-                        "when": "=track.number > 0.5",
-                        "font": "inter",
-                        "size": 17,
-                        "weight": 400,
-                        "lineHeight": 24,
-                        "step": 24,
-                        "lines": 1,
-                        "color": "=soft",
+                        "type": "box",
+                        "when": "=artistPhoto == 3",
                         "style": {
-                          "flexShrink": 0
+                          "width": 112,
+                          "height": 84,
+                          "flexShrink": 0,
+                          "alignItems": "flex-start",
+                          "justifyContent": "flex-end"
                         },
                         "landscape": {
-                          "size": 18
-                        }
+                          "style": {
+                            "width": 176,
+                            "height": 118
+                          }
+                        },
+                        "children": [
+                          {
+                            "type": "art",
+                            "image": "artist",
+                            "waitFor": "artist",
+                            "fit": "contain",
+                            "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+                            "contain": true,
+                            "containAlign": "start end",
+                            "when": "=hasArtistPhoto",
+                            "style": {
+                              "width": "100%",
+                              "height": "100%",
+                              "aspectRatio": "art"
+                            }
+                          },
+                          {
+                            "type": "box",
+                            "when": "=!hasArtistPhoto",
+                            "fill": "=artPlaceholder",
+                            "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+                            "style": {
+                              "width": 84,
+                              "height": 84
+                            },
+                            "landscape": {
+                              "style": {
+                                "width": 118,
+                                "height": 118
+                              }
+                            }
+                          }
+                        ]
                       },
                       {
-                        "type": "text",
-                        "text": "[({year})]",
-                        "links": {
-                          "hoverColor": "=accent"
-                        },
-                        "font": "inter",
-                        "size": 17,
-                        "weight": 400,
-                        "lineHeight": 24,
-                        "step": 24,
-                        "lines": 1,
-                        "color": "=soft",
+                        "type": "box",
+                        "baselineGrid": 4,
                         "style": {
-                          "flexShrink": 0
+                          "flex": 1,
+                          "minWidth": 0,
+                          "gap": 0
                         },
-                        "landscape": {
-                          "size": 18
-                        }
+                        "children": [
+                          {
+                            "type": "text",
+                            "text": "{artist}",
+                            "links": {
+                              "hoverColor": "=accent"
+                            },
+                            "font": "inter",
+                            "size": 20,
+                            "weight": 500,
+                            "lineHeight": 28,
+                            "lines": 2,
+                            "align": "right",
+                            "color": "=mutedCol",
+                            "style": {
+                              "width": "100%"
+                            },
+                            "landscape": {
+                              "size": 22
+                            }
+                          },
+                          {
+                            "type": "text",
+                            "text": "{album}",
+                            "links": {
+                              "hoverColor": "=accent"
+                            },
+                            "font": "inter",
+                            "size": 18,
+                            "weight": 400,
+                            "lineHeight": 26,
+                            "step": 28,
+                            "lines": 2,
+                            "align": "right",
+                            "color": "=mutedCol",
+                            "style": {
+                              "width": "100%"
+                            },
+                            "landscape": {
+                              "size": 20
+                            }
+                          },
+                          {
+                            "type": "box",
+                            "style": {
+                              "flexDirection": "row",
+                              "justifyContent": "flex-end",
+                              "alignItems": "baseline",
+                              "gap": 8,
+                              "width": "100%",
+                              "minWidth": 0
+                            },
+                            "children": [
+                              {
+                                "type": "text",
+                                "text": "#[{discNumber}-][{=trackPad}]{trackNumber}",
+                                "when": "=track.number > 0.5",
+                                "font": "inter",
+                                "size": 17,
+                                "weight": 400,
+                                "lineHeight": 24,
+                                "step": 24,
+                                "lines": 1,
+                                "color": "=mutedCol",
+                                "style": {
+                                  "flexShrink": 0
+                                },
+                                "landscape": {
+                                  "size": 18
+                                }
+                              },
+                              {
+                                "type": "text",
+                                "text": "[({year})]",
+                                "links": {
+                                  "hoverColor": "=accent"
+                                },
+                                "font": "inter",
+                                "size": 17,
+                                "weight": 400,
+                                "lineHeight": 24,
+                                "step": 24,
+                                "lines": 1,
+                                "color": "=mutedCol",
+                                "style": {
+                                  "flexShrink": 0
+                                },
+                                "landscape": {
+                                  "size": 18
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "type": "box",
+                            "style": {
+                              "flexDirection": "row",
+                              "alignItems": "center",
+                              "justifyContent": "flex-end",
+                              "gap": 14,
+                              "width": "100%",
+                              "marginTop": 4
+                            },
+                            "styleRegular": {
+                              "marginTop": 8
+                            },
+                            "children": [
+                              {
+                                "type": "box",
+                                "style": {
+                                  "flexDirection": "row",
+                                  "alignItems": "center",
+                                  "gap": 6
+                                },
+                                "children": [
+                                  {
+                                    "type": "path",
+                                    "d": "M6 4l12 8-12 8V4z",
+                                    "viewBox": [24, 24],
+                                    "fill": "=mutedCol",
+                                    "style": {
+                                      "width": 11,
+                                      "height": 11
+                                    }
+                                  },
+                                  {
+                                    "type": "text",
+                                    "text": "{plays}",
+                                    "style": "readoutText",
+                                    "weight": 700,
+                                    "translateY": -1
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "dial",
+                                "motion": "vertical",
+                                "targets": "rate",
+                                "reverse": true,
+                                "haptic": "tick",
+                                "label": "Track rating",
+                                "when": "!tv",
+                                "style": {
+                                  "flexDirection": "row",
+                                  "alignItems": "center"
+                                },
+                                "children": [
+                                  {
+                                    "type": "box",
+                                    "as": "ratingBtn",
+                                    "role": "button",
+                                    "label": "Set track rating",
+                                    "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+                                    "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.06)",
+                                    "stroke": "=surfaceStyle == 1 ? #00000000 : (ratingOpen ? accent : skin.alpha(ink, 0.22))",
+                                    "strokeWidth": 1,
+                                    "hovered": {
+                                      "stroke": "=surfaceStyle == 1 ? #00000000 : accent",
+                                      "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(accent, 0.16)"
+                                    },
+                                    "transition": 0.15,
+                                    "style": {
+                                      "flexDirection": "row",
+                                      "alignItems": "center",
+                                      "height": 32,
+                                      "paddingHorizontal": 10,
+                                      "gap": 6
+                                    },
+                                    "children": [
+                                      {
+                                        "use": "outsetBevel",
+                                        "when": "=surfaceStyle == 1",
+                                        "with": {
+                                          "down": "=ratingOpen || nodes.ratingBtn.held"
+                                        }
+                                      },
+                                      {
+                                        "type": "box",
+                                        "translateX": "=(surfaceStyle == 1 && (ratingOpen || nodes.ratingBtn.held)) ? 1.0 : 0.0",
+                                        "translateY": "=(surfaceStyle == 1 && (ratingOpen || nodes.ratingBtn.held)) ? 1.0 : 0.0",
+                                        "style": {
+                                          "flexDirection": "row",
+                                          "alignItems": "center",
+                                          "gap": 6
+                                        },
+                                        "children": [
+                                          {
+                                            "type": "icon",
+                                            "icon": "star-full",
+                                            "when": "=rating >= 0",
+                                            "color": "=accent",
+                                            "style": {
+                                              "width": 14,
+                                              "height": 14
+                                            }
+                                          },
+                                          {
+                                            "type": "icon",
+                                            "icon": "star-empty",
+                                            "when": "=rating < 0",
+                                            "color": "=dim",
+                                            "style": {
+                                              "width": 14,
+                                              "height": 14
+                                            }
+                                          },
+                                          {
+                                            "type": "text",
+                                            "text": "{=float(rating) / 2.0|0.0}",
+                                            "when": "=rating >= 0",
+                                            "style": "readoutText",
+                                            "weight": 600,
+                                            "translateY": -1,
+                                            "color": "=ink"
+                                          },
+                                          {
+                                            "type": "text",
+                                            "text": "—",
+                                            "when": "=rating < 0",
+                                            "style": "readoutText",
+                                            "weight": 600,
+                                            "translateY": -1,
+                                            "color": "=dim"
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
                       }
                     ]
                   }
@@ -839,83 +1807,134 @@
               {
                 "type": "box",
                 "style": {
-                  "flexDirection": "row",
-                  "alignItems": "center",
-                  "justifyContent": "center",
-                  "gap": 16,
-                  "width": "100%"
+                  "width": "100%",
+                  "flexDirection": "column",
+                  "paddingHorizontal": 10,
+                  "paddingVertical": 6,
+                  "gap": 6
+                },
+                "styleRegular": {
+                  "paddingHorizontal": 14,
+                  "paddingVertical": 12,
+                  "gap": 10
                 },
                 "children": [
                   {
-                    "type": "dial",
-                    "motion": "vertical",
-                    "targets": "rate",
-                    "reverse": true,
-                    "haptic": "tick",
-                    "label": "Track rating",
-                    "when": "!tv",
+                    "use": "insetBevel",
+                    "when": "=surfaceStyle == 1"
+                  },
+                  {
+                    "type": "box",
                     "style": {
                       "flexDirection": "row",
-                      "alignItems": "center"
+                      "alignItems": "center",
+                      "gap": 10,
+                      "width": "100%"
                     },
                     "children": [
                       {
-                        "type": "box",
-                        "as": "ratingBtn",
-                        "role": "button",
-                        "label": "Set track rating",
-                        "radius": 6,
-                        "fill": "=skin.alpha(ink, 0.06)",
-                        "stroke": "=ratingOpen ? accent : skin.alpha(ink, 0.22)",
-                        "strokeWidth": 1,
-                        "hovered": {
-                          "stroke": "=accent",
-                          "fill": "=skin.alpha(accent, 0.16)"
-                        },
-                        "transition": 0.15,
+                        "type": "text",
+                        "text": "{time}",
+                        "font": "inter",
+                        "size": 14,
+                        "weight": 700,
+                        "lineHeight": 18,
+                        "lines": 1,
+                        "color": "=mutedCol",
+                        "align": "right",
                         "style": {
-                          "flexDirection": "row",
-                          "alignItems": "center",
-                          "height": 32,
-                          "paddingHorizontal": 10,
-                          "gap": 6
+                          "minWidth": 46,
+                          "flexShrink": 0
+                        }
+                      },
+                      {
+                        "type": "box",
+                        "style": {
+                          "flex": 1,
+                          "height": 40,
+                          "minWidth": 60
+                        },
+                        "landscape": {
+                          "style": {
+                            "height": 48
+                          }
                         },
                         "children": [
                           {
-                            "type": "icon",
-                            "icon": "star-full",
-                            "when": "=rating >= 0",
-                            "color": "=accent",
+                            "type": "shader",
+                            "shader": "scrubber",
+                            "uniforms": {
+                              "progress": "=floor(progress * 600.0) / 600.0",
+                              "scrubbing": "=scrubbing",
+                              "accent": "=accent",
+                              "ink": "=ink"
+                            },
                             "style": {
-                              "width": 14,
-                              "height": 14
+                              "position": "absolute",
+                              "left": 0,
+                              "right": 0,
+                              "top": 0,
+                              "bottom": 0
                             }
                           },
                           {
-                            "type": "icon",
-                            "icon": "star-empty",
-                            "when": "=rating < 0",
-                            "color": "=dim",
+                            "type": "seek",
+                            "color": "#00000000",
+                            "track": "#00000000",
                             "style": {
-                              "width": 14,
-                              "height": 14
+                              "position": "absolute",
+                              "left": 0,
+                              "right": 0,
+                              "top": 0,
+                              "bottom": 0
                             }
+                          }
+                        ]
+                      },
+                      {
+                        "type": "button",
+                        "action": "endFormat",
+                        "label": "Toggle duration or remaining time",
+                        "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.06)",
+                        "stroke": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.22)",
+                        "strokeWidth": 1,
+                        "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+                        "hovered": {
+                          "stroke": "=surfaceStyle == 1 ? #00000000 : accent",
+                          "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(accent, 0.16)"
+                        },
+                        "transition": 0.15,
+                        "style": {
+                          "height": 28,
+                          "minWidth": 54,
+                          "paddingHorizontal": 8,
+                          "alignItems": "center",
+                          "justifyContent": "center",
+                          "flexShrink": 0
+                        },
+                        "children": [
+                          {
+                            "use": "outsetBevel",
+                            "when": "=surfaceStyle == 1"
                           },
                           {
                             "type": "text",
-                            "text": "{=float(rating) / 2.0|0.0}",
-                            "when": "=rating >= 0",
-                            "style": "readoutText",
-                            "weight": 600,
-                            "color": "=ink"
-                          },
-                          {
-                            "type": "text",
-                            "text": "—",
-                            "when": "=rating < 0",
-                            "style": "readoutText",
-                            "weight": 600,
-                            "color": "=dim"
+                            "text": "{end}",
+                            "font": "inter",
+                            "size": 14,
+                            "weight": 700,
+                            "lineHeight": 18,
+                            "lines": 1,
+                            "translateX": "=(surfaceStyle == 1 && pressed) ? 1.0 : 0.0",
+                            "translateY": "=(surfaceStyle == 1 && pressed) ? 1.0 : 0.0",
+                            "color": "=mutedCol",
+                            "hovered": {
+                              "color": "=ink"
+                            },
+                            "transition": {
+                              "color": 0.2
+                            },
+                            "align": "center"
                           }
                         ]
                       }
@@ -923,221 +1942,102 @@
                   },
                   {
                     "type": "box",
+                    "when": "=showLevelMeters > 0.5",
                     "style": {
                       "flexDirection": "row",
                       "alignItems": "center",
-                      "gap": 6
-                    },
-                    "children": [
-                      {
-                        "type": "path",
-                        "d": "M6 4l12 8-12 8V4z",
-                        "viewBox": [
-                          24,
-                          24
-                        ],
-                        "fill": "=soft",
-                        "style": {
-                          "width": 11,
-                          "height": 11
-                        }
-                      },
-                      {
-                        "type": "text",
-                        "text": "{plays}",
-                        "style": "readoutText"
-                      }
-                    ]
-                  }
-                ]
-              },
-              {
-                "type": "box",
-                "style": {
-                  "flexDirection": "row",
-                  "alignItems": "center",
-                  "gap": 10,
-                  "width": "100%"
-                },
-                "children": [
-                  {
-                    "type": "text",
-                    "text": "{time}",
-                    "font": "inter",
-                    "size": 14,
-                    "weight": 500,
-                    "lineHeight": 18,
-                    "lines": 1,
-                    "color": "=soft",
-                    "align": "right",
-                    "style": {
-                      "minWidth": 46,
-                      "flexShrink": 0
-                    }
-                  },
-                  {
-                    "type": "box",
-                    "style": {
-                      "flex": 1,
-                      "height": 40,
-                      "minWidth": 60
-                    },
-                    "children": [
-                      {
-                        "type": "shader",
-                        "shader": "scrubber",
-                        "uniforms": {
-                          "progress": "=floor(progress * 600.0) / 600.0",
-                          "scrubbing": "=scrubbing",
-                          "accent": "=accent",
-                          "ink": "=ink"
-                        },
-                        "style": {
-                          "position": "absolute",
-                          "left": 0,
-                          "right": 0,
-                          "top": 0,
-                          "bottom": 0
-                        }
-                      },
-                      {
-                        "type": "seek",
-                        "color": "#00000000",
-                        "track": "#00000000",
-                        "style": {
-                          "position": "absolute",
-                          "left": 0,
-                          "right": 0,
-                          "top": 0,
-                          "bottom": 0
-                        }
-                      }
-                    ],
-                    "landscape": {
-                      "style": {
-                        "height": 48
-                      }
-                    }
-                  },
-                  {
-                    "type": "button",
-                    "action": "endFormat",
-                    "label": "Toggle duration or remaining time",
-                    "fill": "=skin.alpha(ink, 0.06)",
-                    "stroke": "=skin.alpha(ink, 0.22)",
-                    "strokeWidth": 1,
-                    "radius": 6,
-                    "hovered": {
-                      "stroke": "=accent",
-                      "fill": "=skin.alpha(accent, 0.16)"
-                    },
-                    "transition": 0.15,
-                    "style": {
-                      "height": 28,
-                      "minWidth": 54,
-                      "paddingHorizontal": 8,
-                      "alignItems": "center",
-                      "justifyContent": "center",
-                      "flexShrink": 0
-                    },
-                    "children": [
-                      {
-                        "type": "text",
-                        "text": "{end}",
-                        "font": "inter",
-                        "size": 14,
-                        "weight": 500,
-                        "lineHeight": 18,
-                        "lines": 1,
-                        "color": "=soft",
-                        "hovered": {
-                          "color": "=ink"
-                        },
-                        "align": "center"
-                      }
-                    ]
-                  }
-                ]
-              },
-              {
-                "type": "box",
-                "style": {
-                  "flexDirection": "row",
-                  "alignItems": "center",
-                  "gap": 8,
-                  "width": "100%",
-                  "height": 24
-                },
-                "children": [
-                  {
-                    "type": "text",
-                    "text": "L",
-                    "font": "inter",
-                    "size": 12,
-                    "weight": 600,
-                    "lineHeight": 14,
-                    "lines": 1,
-                    "color": "=dim",
-                    "align": "center",
-                    "style": {
-                      "width": 14,
-                      "flexShrink": 0
-                    }
-                  },
-                  {
-                    "type": "shader",
-                    "shader": "levels",
-                    "uniforms": {
-                      "clip": "=clip",
-                      "dispL": "=dispL",
-                      "dispR": "=dispR",
-                      "peakL": "=peakL",
-                      "peakR": "=peakR",
-                      "accent": "=accent",
-                      "ink": "=ink",
-                      "overloadCol": "=overloadCol"
-                    },
-                    "style": {
-                      "flex": 1,
+                      "gap": 8,
+                      "width": "100%",
                       "height": 24
                     },
                     "landscape": {
                       "style": {
                         "height": 30
                       }
-                    }
-                  },
-                  {
-                    "type": "text",
-                    "text": "R",
-                    "font": "inter",
-                    "size": 12,
-                    "weight": 600,
-                    "lineHeight": 14,
-                    "lines": 1,
-                    "color": "=dim",
-                    "align": "center",
-                    "style": {
-                      "width": 14,
-                      "flexShrink": 0
-                    }
+                    },
+                    "children": [
+                      {
+                        "type": "text",
+                        "text": "L",
+                        "font": "inter",
+                        "size": 12,
+                        "weight": 600,
+                        "lineHeight": 14,
+                        "lines": 1,
+                        "color": "=dim",
+                        "align": "center",
+                        "style": {
+                          "width": 14,
+                          "flexShrink": 0
+                        }
+                      },
+                      {
+                        "type": "shader",
+                        "shader": "levels",
+                        "uniforms": {
+                          "clip": "=clip",
+                          "dispL": "=dispL",
+                          "dispR": "=dispR",
+                          "peakL": "=peakL",
+                          "peakR": "=peakR",
+                          "bgTop": "=bgTop",
+                          "accent": "=meterAccent",
+                          "ink": "=ink",
+                          "overloadCol": "=meterOverload",
+                          "isLight": "=isLight",
+                          "meterAlpha": "=meterAlpha"
+                        },
+                        "style": {
+                          "flex": 1,
+                          "height": 24
+                        },
+                        "landscape": {
+                          "style": {
+                            "height": 30
+                          }
+                        }
+                      },
+                      {
+                        "type": "text",
+                        "text": "R",
+                        "font": "inter",
+                        "size": 12,
+                        "weight": 600,
+                        "lineHeight": 14,
+                        "lines": 1,
+                        "color": "=dim",
+                        "align": "center",
+                        "style": {
+                          "width": 14,
+                          "flexShrink": 0
+                        }
+                      }
+                    ]
                   }
-                ],
-                "landscape": {
-                  "style": {
-                    "height": 30
-                  }
-                }
+                ]
               },
               {
                 "type": "box",
                 "style": {
                   "flexDirection": "column",
                   "alignItems": "center",
-                  "gap": 12,
+                  "paddingHorizontal": 10,
+                  "paddingTop": 8,
+                  "paddingBottom": 6,
+                  "gap": 6,
                   "width": "100%"
                 },
+                "styleRegular": {
+                  "paddingHorizontal": 14,
+                  "paddingTop": 16,
+                  "paddingBottom": 12,
+                  "gap": 10
+                },
                 "children": [
+                  {
+                    "use": "insetBevel",
+                    "when": "=surfaceStyle == 1"
+                  },
                   {
                     "type": "box",
                     "style": {
@@ -1164,6 +2064,7 @@
                         "action": "toggle",
                         "label": "Play or pause",
                         "buffering": "spinner",
+                        "fill": "#00000000",
                         "style": {
                           "width": 48,
                           "height": 44,
@@ -1172,7 +2073,13 @@
                         },
                         "children": [
                           {
+                            "use": "outsetBevel",
+                            "when": "=surfaceStyle == 1"
+                          },
+                          {
                             "type": "box",
+                            "translateX": "=(surfaceStyle == 1 && pressed) ? 1.0 : 0.0",
+                            "translateY": "=(surfaceStyle == 1 && pressed) ? 1.0 : 0.0",
                             "style": {
                               "width": 26,
                               "height": 26
@@ -1241,7 +2148,7 @@
                       "alignItems": "center",
                       "justifyContent": "center",
                       "gap": 6,
-                      "height": 36
+                      "height": 34
                     },
                     "children": [
                       {
@@ -1257,71 +2164,88 @@
                         "type": "button",
                         "action": "repeat",
                         "label": "Repeat",
-                        "fill": "=skin.alpha(ink, 0.06)",
-                        "stroke": "=skin.alpha(ink, 0.22)",
+                        "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.06)",
+                        "stroke": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.22)",
                         "strokeWidth": 1,
-                        "radius": 6,
+                        "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
                         "hovered": {
-                          "stroke": "=accent",
-                          "fill": "=skin.alpha(accent, 0.16)"
+                          "stroke": "=surfaceStyle == 1 ? #00000000 : accent",
+                          "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(accent, 0.16)"
                         },
                         "transition": 0.15,
                         "style": {
                           "width": 48,
                           "height": 34,
-                          "flexDirection": "row",
                           "alignItems": "center",
-                          "justifyContent": "center",
-                          "gap": 6
+                          "justifyContent": "center"
                         },
                         "children": [
                           {
-                            "type": "box",
-                            "translateY": -1.5,
-                            "style": {
-                              "width": 17,
-                              "height": 17
-                            },
-                            "children": [
-                              {
-                                "type": "icon",
-                                "icon": "repeat",
-                                "color": "=ink",
-                                "opacity": "=repeat == 1 ? 0.0 : 1.0",
-                                "style": {
-                                  "position": "absolute",
-                                  "left": 0,
-                                  "right": 0,
-                                  "top": 0,
-                                  "bottom": 0
-                                }
-                              },
-                              {
-                                "type": "icon",
-                                "icon": "repeat-one",
-                                "color": "=ink",
-                                "opacity": "=repeat == 1 ? 1.0 : 0.0",
-                                "style": {
-                                  "position": "absolute",
-                                  "left": 0,
-                                  "right": 0,
-                                  "top": 0,
-                                  "bottom": 0
-                                }
-                              }
-                            ]
+                            "use": "outsetBevel",
+                            "when": "=surfaceStyle == 1"
                           },
                           {
                             "type": "box",
-                            "radius": 1,
-                            "fill": "=repeat > 0 ? accent : skin.alpha(ink, 0.18)",
-                            "transition": {
-                              "fill": 0.15
-                            },
+                            "translateX": "=(surfaceStyle == 1 && pressed) ? 1.0 : 0.0",
+                            "translateY": "=(surfaceStyle == 1 && pressed) ? 1.0 : 0.0",
                             "style": {
-                              "width": 5,
-                              "height": 5
-                            }
+                              "flexDirection": "row",
+                              "alignItems": "center",
+                              "justifyContent": "center",
+                              "gap": 6
+                            },
+                            "children": [
+                              {
+                                "type": "box",
+                                "translateY": -1.5,
+                                "style": {
+                                  "width": 17,
+                                  "height": 17
+                                },
+                                "children": [
+                                  {
+                                    "type": "icon",
+                                    "icon": "repeat",
+                                    "color": "=ink",
+                                    "opacity": "=repeat == 1 ? 0.0 : 1.0",
+                                    "style": {
+                                      "position": "absolute",
+                                      "left": 0,
+                                      "right": 0,
+                                      "top": 0,
+                                      "bottom": 0
+                                    }
+                                  },
+                                  {
+                                    "type": "icon",
+                                    "icon": "repeat-one",
+                                    "color": "=ink",
+                                    "opacity": "=repeat == 1 ? 1.0 : 0.0",
+                                    "style": {
+                                      "position": "absolute",
+                                      "left": 0,
+                                      "right": 0,
+                                      "top": 0,
+                                      "bottom": 0
+                                    }
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "box",
+                                "radius": 1,
+                                "fill": "=repeat > 0 ? ledOn : skin.alpha(ink, 0.18)",
+                                "stroke": "=isLight > 0.5 ? skin.alpha(ink, 0.28) : #00000000",
+                                "strokeWidth": 1,
+                                "transition": {
+                                  "fill": 0.15
+                                },
+                                "style": {
+                                  "width": 5,
+                                  "height": 5
+                                }
+                              }
+                            ]
                           }
                         ]
                       },
@@ -1340,13 +2264,13 @@
                         "role": "button",
                         "label": "Linked tracks",
                         "when": "=(relatedTracks.length + similarTracks.length) > 0",
-                        "fill": "=skin.alpha(ink, 0.06)",
-                        "stroke": "=linkedOpen ? accent : skin.alpha(ink, 0.22)",
+                        "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.06)",
+                        "stroke": "=surfaceStyle == 1 ? #00000000 : (linkedOpen ? accent : skin.alpha(ink, 0.22))",
                         "strokeWidth": 1,
-                        "radius": 6,
+                        "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
                         "hovered": {
-                          "stroke": "=accent",
-                          "fill": "=skin.alpha(accent, 0.16)"
+                          "stroke": "=surfaceStyle == 1 ? #00000000 : accent",
+                          "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(accent, 0.16)"
                         },
                         "transition": 0.15,
                         "style": {
@@ -1357,14 +2281,20 @@
                         },
                         "children": [
                           {
+                            "use": "outsetBevel",
+                            "when": "=surfaceStyle == 1",
+                            "with": {
+                              "down": "=linkedOpen || nodes.linkedBtn.held"
+                            }
+                          },
+                          {
                             "type": "path",
                             "d": "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
-                            "viewBox": [
-                              24,
-                              24
-                            ],
+                            "viewBox": [24, 24],
                             "stroke": "=linkedOpen ? accent : ink",
                             "strokeWidth": 1.9,
+                            "translateX": "=(surfaceStyle == 1 && (linkedOpen || nodes.linkedBtn.held)) ? 1.0 : 0.0",
+                            "translateY": "=(surfaceStyle == 1 && (linkedOpen || nodes.linkedBtn.held)) ? 1.0 : 0.0",
                             "style": {
                               "width": 17,
                               "height": 17
@@ -1376,10 +2306,10 @@
                         "type": "box",
                         "when": "=(relatedTracks.length + similarTracks.length) == 0",
                         "opacity": 0.28,
-                        "fill": "=skin.alpha(ink, 0.06)",
-                        "stroke": "=skin.alpha(ink, 0.22)",
+                        "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.06)",
+                        "stroke": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.22)",
                         "strokeWidth": 1,
-                        "radius": 6,
+                        "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
                         "style": {
                           "width": 40,
                           "height": 34,
@@ -1388,12 +2318,16 @@
                         },
                         "children": [
                           {
+                            "use": "outsetBevelStatic",
+                            "when": "=surfaceStyle == 1",
+                            "with": {
+                              "face": "=bevelFace"
+                            }
+                          },
+                          {
                             "type": "path",
                             "d": "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
-                            "viewBox": [
-                              24,
-                              24
-                            ],
+                            "viewBox": [24, 24],
                             "stroke": "=ink",
                             "strokeWidth": 1.9,
                             "style": {
@@ -1427,7 +2361,7 @@
         "label": "Close panel",
         "when": "=ratingOpen || linkedOpen",
         "animate": true,
-        "fill": "#70000000",
+        "fill": "=scrim",
         "style": {
           "position": "absolute",
           "left": 0,
@@ -1453,9 +2387,9 @@
         "children": [
           {
             "type": "box",
-            "fill": "=surface",
-            "radius": 10,
-            "shadow": "#99000000",
+            "fill": "=surfaceStyle == 1 ? #00000000 : surface",
+            "radius": "=surfaceStyle == 1 ? 0.0 : 10.0",
+            "shadow": "=surfaceStyle == 1 ? #00000000 : #99000000",
             "shadowBlur": 20,
             "shadowY": 8,
             "style": {
@@ -1465,6 +2399,13 @@
               "maxWidth": 320
             },
             "children": [
+              {
+                "use": "outsetBevelStatic",
+                "when": "=surfaceStyle == 1",
+                "with": {
+                  "face": "=surface"
+                }
+              },
               {
                 "type": "box",
                 "style": {
@@ -1484,9 +2425,10 @@
                     "as": "closeRating",
                     "role": "button",
                     "label": "Close rating picker",
-                    "radius": 6,
+                    "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+                    "fill": "#00000000",
                     "hovered": {
-                      "fill": "=skin.alpha(ink, 0.12)"
+                      "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.12)"
                     },
                     "style": {
                       "width": 28,
@@ -1496,14 +2438,20 @@
                     },
                     "children": [
                       {
+                        "use": "outsetBevel",
+                        "when": "=surfaceStyle == 1",
+                        "with": {
+                          "down": "=nodes.closeRating.held"
+                        }
+                      },
+                      {
                         "type": "path",
                         "d": "M6 6l12 12M18 6L6 18",
-                        "viewBox": [
-                          24,
-                          24
-                        ],
-                        "stroke": "=soft",
+                        "viewBox": [24, 24],
+                        "stroke": "=mutedCol",
                         "strokeWidth": 2,
+                        "translateX": "=(surfaceStyle == 1 && nodes.closeRating.held) ? 1.0 : 0.0",
+                        "translateY": "=(surfaceStyle == 1 && nodes.closeRating.held) ? 1.0 : 0.0",
                         "style": {
                           "width": 14,
                           "height": 14
@@ -1529,43 +2477,23 @@
                     "children": [
                       {
                         "use": "rateOption",
-                        "with": {
-                          "val": 1,
-                          "act": "rate:1",
-                          "text": "0.5"
-                        }
+                        "with": { "val": 1, "act": "rate:1", "text": "0.5" }
                       },
                       {
                         "use": "rateOption",
-                        "with": {
-                          "val": 2,
-                          "act": "rate:2",
-                          "text": "1.0"
-                        }
+                        "with": { "val": 2, "act": "rate:2", "text": "1.0" }
                       },
                       {
                         "use": "rateOption",
-                        "with": {
-                          "val": 3,
-                          "act": "rate:3",
-                          "text": "1.5"
-                        }
+                        "with": { "val": 3, "act": "rate:3", "text": "1.5" }
                       },
                       {
                         "use": "rateOption",
-                        "with": {
-                          "val": 4,
-                          "act": "rate:4",
-                          "text": "2.0"
-                        }
+                        "with": { "val": 4, "act": "rate:4", "text": "2.0" }
                       },
                       {
                         "use": "rateOption",
-                        "with": {
-                          "val": 5,
-                          "act": "rate:5",
-                          "text": "2.5"
-                        }
+                        "with": { "val": 5, "act": "rate:5", "text": "2.5" }
                       }
                     ]
                   },
@@ -1578,43 +2506,23 @@
                     "children": [
                       {
                         "use": "rateOption",
-                        "with": {
-                          "val": 6,
-                          "act": "rate:6",
-                          "text": "3.0"
-                        }
+                        "with": { "val": 6, "act": "rate:6", "text": "3.0" }
                       },
                       {
                         "use": "rateOption",
-                        "with": {
-                          "val": 7,
-                          "act": "rate:7",
-                          "text": "3.5"
-                        }
+                        "with": { "val": 7, "act": "rate:7", "text": "3.5" }
                       },
                       {
                         "use": "rateOption",
-                        "with": {
-                          "val": 8,
-                          "act": "rate:8",
-                          "text": "4.0"
-                        }
+                        "with": { "val": 8, "act": "rate:8", "text": "4.0" }
                       },
                       {
                         "use": "rateOption",
-                        "with": {
-                          "val": 9,
-                          "act": "rate:9",
-                          "text": "4.5"
-                        }
+                        "with": { "val": 9, "act": "rate:9", "text": "4.5" }
                       },
                       {
                         "use": "rateOption",
-                        "with": {
-                          "val": 10,
-                          "act": "rate:10",
-                          "text": "5.0"
-                        }
+                        "with": { "val": 10, "act": "rate:10", "text": "5.0" }
                       }
                     ]
                   }
@@ -1630,43 +2538,23 @@
                 "children": [
                   {
                     "use": "rateOption",
-                    "with": {
-                      "val": 2,
-                      "act": "rate:2",
-                      "text": "1.0"
-                    }
+                    "with": { "val": 2, "act": "rate:2", "text": "1.0" }
                   },
                   {
                     "use": "rateOption",
-                    "with": {
-                      "val": 4,
-                      "act": "rate:4",
-                      "text": "2.0"
-                    }
+                    "with": { "val": 4, "act": "rate:4", "text": "2.0" }
                   },
                   {
                     "use": "rateOption",
-                    "with": {
-                      "val": 6,
-                      "act": "rate:6",
-                      "text": "3.0"
-                    }
+                    "with": { "val": 6, "act": "rate:6", "text": "3.0" }
                   },
                   {
                     "use": "rateOption",
-                    "with": {
-                      "val": 8,
-                      "act": "rate:8",
-                      "text": "4.0"
-                    }
+                    "with": { "val": 8, "act": "rate:8", "text": "4.0" }
                   },
                   {
                     "use": "rateOption",
-                    "with": {
-                      "val": 10,
-                      "act": "rate:10",
-                      "text": "5.0"
-                    }
+                    "with": { "val": 10, "act": "rate:10", "text": "5.0" }
                   }
                 ]
               },
@@ -1680,21 +2568,11 @@
                 "children": [
                   {
                     "use": "rateOption",
-                    "with": {
-                      "val": 10,
-                      "act": "rate:10",
-                      "text": "Love",
-                      "minW": 84
-                    }
+                    "with": { "val": 10, "act": "rate:10", "text": "Love", "minW": 84 }
                   },
                   {
                     "use": "rateOption",
-                    "with": {
-                      "val": 1,
-                      "act": "rate:1",
-                      "text": "Hate",
-                      "minW": 84
-                    }
+                    "with": { "val": 1, "act": "rate:1", "text": "Hate", "minW": 84 }
                   }
                 ]
               },
@@ -1706,83 +2584,17 @@
                   "justifyContent": "flex-end"
                 },
                 "children": [
-                  {
-                    "use": "rateClearBtn",
-                    "with": {
-                      "val": 0,
-                      "act": "rate:0"
-                    }
-                  },
-                  {
-                    "use": "rateClearBtn",
-                    "with": {
-                      "val": 1,
-                      "act": "rate:1"
-                    }
-                  },
-                  {
-                    "use": "rateClearBtn",
-                    "with": {
-                      "val": 2,
-                      "act": "rate:2"
-                    }
-                  },
-                  {
-                    "use": "rateClearBtn",
-                    "with": {
-                      "val": 3,
-                      "act": "rate:3"
-                    }
-                  },
-                  {
-                    "use": "rateClearBtn",
-                    "with": {
-                      "val": 4,
-                      "act": "rate:4"
-                    }
-                  },
-                  {
-                    "use": "rateClearBtn",
-                    "with": {
-                      "val": 5,
-                      "act": "rate:5"
-                    }
-                  },
-                  {
-                    "use": "rateClearBtn",
-                    "with": {
-                      "val": 6,
-                      "act": "rate:6"
-                    }
-                  },
-                  {
-                    "use": "rateClearBtn",
-                    "with": {
-                      "val": 7,
-                      "act": "rate:7"
-                    }
-                  },
-                  {
-                    "use": "rateClearBtn",
-                    "with": {
-                      "val": 8,
-                      "act": "rate:8"
-                    }
-                  },
-                  {
-                    "use": "rateClearBtn",
-                    "with": {
-                      "val": 9,
-                      "act": "rate:9"
-                    }
-                  },
-                  {
-                    "use": "rateClearBtn",
-                    "with": {
-                      "val": 10,
-                      "act": "rate:10"
-                    }
-                  }
+                  { "use": "rateClearBtn", "with": { "val": 0, "act": "rate:0" } },
+                  { "use": "rateClearBtn", "with": { "val": 1, "act": "rate:1" } },
+                  { "use": "rateClearBtn", "with": { "val": 2, "act": "rate:2" } },
+                  { "use": "rateClearBtn", "with": { "val": 3, "act": "rate:3" } },
+                  { "use": "rateClearBtn", "with": { "val": 4, "act": "rate:4" } },
+                  { "use": "rateClearBtn", "with": { "val": 5, "act": "rate:5" } },
+                  { "use": "rateClearBtn", "with": { "val": 6, "act": "rate:6" } },
+                  { "use": "rateClearBtn", "with": { "val": 7, "act": "rate:7" } },
+                  { "use": "rateClearBtn", "with": { "val": 8, "act": "rate:8" } },
+                  { "use": "rateClearBtn", "with": { "val": 9, "act": "rate:9" } },
+                  { "use": "rateClearBtn", "with": { "val": 10, "act": "rate:10" } }
                 ]
               }
             ]
@@ -1806,9 +2618,9 @@
         "children": [
           {
             "type": "box",
-            "fill": "=surface",
-            "radius": 10,
-            "shadow": "#99000000",
+            "fill": "=surfaceStyle == 1 ? #00000000 : surface",
+            "radius": "=surfaceStyle == 1 ? 0.0 : 10.0",
+            "shadow": "=surfaceStyle == 1 ? #00000000 : #99000000",
             "shadowBlur": 20,
             "shadowY": 8,
             "style": {
@@ -1818,6 +2630,13 @@
               "maxWidth": 420
             },
             "children": [
+              {
+                "use": "outsetBevelStatic",
+                "when": "=surfaceStyle == 1",
+                "with": {
+                  "face": "=surface"
+                }
+              },
               {
                 "type": "box",
                 "style": {
@@ -1837,9 +2656,10 @@
                     "as": "closeLinked",
                     "role": "button",
                     "label": "Close linked tracks",
-                    "radius": 6,
+                    "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+                    "fill": "#00000000",
                     "hovered": {
-                      "fill": "=skin.alpha(ink, 0.12)"
+                      "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.12)"
                     },
                     "style": {
                       "width": 28,
@@ -1849,14 +2669,20 @@
                     },
                     "children": [
                       {
+                        "use": "outsetBevel",
+                        "when": "=surfaceStyle == 1",
+                        "with": {
+                          "down": "=nodes.closeLinked.held"
+                        }
+                      },
+                      {
                         "type": "path",
                         "d": "M6 6l12 12M18 6L6 18",
-                        "viewBox": [
-                          24,
-                          24
-                        ],
-                        "stroke": "=soft",
+                        "viewBox": [24, 24],
+                        "stroke": "=mutedCol",
                         "strokeWidth": 2,
+                        "translateX": "=(surfaceStyle == 1 && nodes.closeLinked.held) ? 1.0 : 0.0",
+                        "translateY": "=(surfaceStyle == 1 && nodes.closeLinked.held) ? 1.0 : 0.0",
                         "style": {
                           "width": 14,
                           "height": 14
@@ -1945,7 +2771,7 @@
     "children": [
       {
         "type": "box",
-        "when": "=queueAt > 0",
+        "when": "=queueAt > 0 && surfaceStyle != 1",
         "fill": "=rule",
         "style": {
           "position": "absolute",
@@ -1954,6 +2780,24 @@
           "bottom": 16,
           "width": 1
         }
+      },
+      {
+        "type": "box",
+        "when": "=queueAt > 0 && surfaceStyle == 1",
+        "style": {
+          "position": "absolute",
+          "left": 0,
+          "top": 12,
+          "bottom": 12,
+          "width": 4,
+          "flexDirection": "row"
+        },
+        "children": [
+          { "type": "box", "fill": "=bevelLo", "style": { "width": 1, "height": "100%" } },
+          { "type": "box", "fill": "=bevelLoInner", "style": { "width": 1, "height": "100%" } },
+          { "type": "box", "fill": "=bevelHiInner", "style": { "width": 1, "height": "100%" } },
+          { "type": "box", "fill": "=bevelHi", "style": { "width": 1, "height": "100%" } }
+        ]
       },
       {
         "type": "box",
@@ -1992,7 +2836,7 @@
                 "size": 12,
                 "lineHeight": 16,
                 "lines": 1,
-                "color": "=soft"
+                "color": "=mutedCol"
               },
               {
                 "type": "text",
@@ -2002,7 +2846,7 @@
                 "size": 13,
                 "lineHeight": 18,
                 "lines": 1,
-                "color": "=soft"
+                "color": "=mutedCol"
               }
             ]
           },

@@ -1,7 +1,8 @@
 uniform float2 resolution;
-uniform float3 bg;
+uniform float3 bgTop;
 uniform float3 bgDeep;
 uniform float3 accent;
+uniform float isLight;
 
 half4 main(float2 pt) {
   float2 safeRes = max(resolution, float2(1.0));
@@ -13,8 +14,8 @@ half4 main(float2 pt) {
   float falloff = smoothstep(0.0, 1.15, dist);
   float glow = 1.0 - smoothstep(0.0, 0.72, dist);
 
-  float3 col = mix(bg, bgDeep, falloff);
-  col += accent * (0.065 * glow);
+  float3 col = mix(bgTop, bgDeep, falloff);
+  col += accent * (0.065 * glow * (1.0 - clamp(isLight, 0.0, 1.0)));
 
   return half4(half3(col), 1.0);
 }

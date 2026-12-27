@@ -5,15 +5,20 @@ uniform float dispL;
 uniform float dispR;
 uniform float peakL;
 uniform float peakR;
+uniform float3 bgTop;
 uniform float3 accent;
 uniform float3 ink;
 uniform float3 overloadCol;
+uniform float isLight;
+uniform float meterAlpha;
 
 half4 main(float2 pt) {
   float pr = max(pixelRatio, 1.0);
   float W = max(resolution.x, 1.0);
   float H = max(resolution.y, 1.0);
   float aa = 0.75 / pr;
+  float lt = clamp(isLight, 0.0, 1.0);
+  float mAlpha = clamp(meterAlpha, 0.0, 1.0);
   float cx = W * 0.5;
   float cy = H * 0.5;
 
@@ -31,9 +36,10 @@ half4 main(float2 pt) {
     float rimMask = smoothstep(1.0 - 2.2 / max(halfSq, 1.0), 1.0 - 0.8 / max(halfSq, 1.0), sqDist) * sqMask;
     float3 restCol = ink;
     float restA = 0.10 * sqMask + 0.18 * rimMask;
-    float3 hotCol = mix(overloadCol, float3(1.0), 0.22 * cAmt * clamp(1.0 - sqDist, 0.0, 1.0));
+    float hotGlow = clamp((mAlpha - 0.30) / 0.70, 0.0, 1.0);
+    float3 hotCol = mix(overloadCol, float3(1.0), (1.0 - lt) * 0.22 * hotGlow * cAmt * clamp(1.0 - sqDist, 0.0, 1.0));
     float3 outCol = mix(restCol, hotCol, cAmt);
-    float outA = mix(restA, sqMask, cAmt);
+    float outA = mix(restA, sqMask, cAmt) * mAlpha;
     return half4(half3(outCol) * outA, outA);
   }
 
@@ -58,12 +64,14 @@ half4 main(float2 pt) {
 
   // Subtle resting track fill.
   float3 outCol = ink;
-  float outA = 0.12 * yMask;
+  float outA = mix(0.12, 0.14, lt) * yMask;
 
   // Solid per-channel fill whose brightness is strictly proportional to that channel's level.
   if (uOut <= lvlH && lvlH > 0.003) {
     float b = pow(max(lvlH, 0.0001), 0.80);
-    outCol = mix(accent * 0.38, mix(accent, ink, 0.28), b);
+    float3 darkBar = mix(accent * 0.38, mix(accent, ink, 0.28), b);
+    float3 lightBar = mix(mix(bgTop, accent, 0.35), mix(accent, ink, 0.15), b);
+    outCol = mix(darkBar, lightBar, lt);
     outA = mix(0.32, 0.98, pow(max(lvlH, 0.0001), 0.72)) * yMask;
   }
 
@@ -74,5 +82,6 @@ half4 main(float2 pt) {
     outA = 0.96 * yMask;
   }
 
+  outA *= mAlpha;
   return half4(half3(outCol) * outA, outA);
 }

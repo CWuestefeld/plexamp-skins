@@ -1,71 +1,116 @@
 uniform float2 resolution;
 uniform float pixelRatio;
-uniform float sref;
-uniform float spectrum[64];
-uniform float peaks[64];
+uniform shader specData;
+uniform float activeBands;
+uniform float showPeaks;
+uniform float segMode;
+uniform float3 bgTop;
 uniform float3 accent;
 uniform float3 ink;
+uniform float isLight;
+uniform float meterAlpha;
 
 half4 main(float2 pt) {
   float pr = max(pixelRatio, 1.0);
   float W = max(resolution.x, 1.0);
   float H = max(resolution.y, 1.0);
   float aa = 0.75 / pr;
+  float lt = clamp(isLight, 0.0, 1.0);
 
-  // 32 log-spaced anti-aliased spectrum bars combining pairs of spectrum/peaks bins.
-  float cols = 32.0;
-  float pitch = W / cols;
-  float bw = pitch * 0.66;
-  float kF = clamp(floor(pt.x / pitch), 0.0, cols - 1.0);
-  float colCenter = (kF + 0.5) * pitch;
+  // Proportional bar spacing with pixel-snapped edges for narrow 64-band desktop strips.
+  float cols = clamp(floor(activeBands + 0.5), 10.0, 64.0);
+  float cellW = W / cols;
+  float kF = clamp(floor(pt.x / cellW), 0.0, cols - 1.0);
+  float gap = max(1.0 / pr, cellW * 0.22);
+  float bw = max(1.0 / pr, cellW - gap);
 
-  float maskX = 1.0 - smoothstep(bw * 0.5 - aa, bw * 0.5 + aa, abs(pt.x - colCenter));
+  float maskX = 0.0;
+  if (cellW < 6.0) {
+    float x0 = floor((kF * cellW + gap * 0.5) * pr + 0.5) / pr;
+    float x1 = max(x0 + 1.0 / pr, floor(((kF + 1.0) * cellW - gap * 0.5) * pr + 0.5) / pr);
+    maskX = (pt.x >= x0 && pt.x < x1) ? 1.0 : 0.0;
+  } else {
+    float colCenter = (kF + 0.5) * cellW;
+    maskX = 1.0 - smoothstep(bw * 0.5 - aa, bw * 0.5 + aa, abs(pt.x - colCenter));
+  }
   if (maskX < 0.001) {
     return half4(0.0);
   }
 
-  int bin0 = int(kF) * 2;
-  int bin1 = bin0 + 1;
-  float specVal = 0.0;
-  float peakVal = 0.0;
-  for (int i = 0; i < 64; i++) {
-    if (i == bin0 || i == bin1) {
-      specVal = max(specVal, spectrum[i]);
-      peakVal = max(peakVal, peaks[i]);
-    }
-  }
-
-  float ref = max(sref, 0.08);
-  float lvl = pow(clamp((specVal / ref - 0.06) / 0.94, 0.0, 1.0), 0.85);
-  float pk = pow(clamp((peakVal / ref - 0.06) / 0.94, 0.0, 1.0), 0.85);
-
-  float barTop = H * (1.0 - lvl);
-  float capH = 2.0;
-  float pkTop = clamp(H * (1.0 - pk) - capH, 0.0, max(H - capH, 0.0));
+  // O(1) lookup from 64x2 specData texture (row 0 = barVal, row 1 = peakVal).
+  float lvl = clamp(specData.eval(float2(kF + 0.5, 0.5)).r, 0.0, 1.0);
+  float pk = clamp(specData.eval(float2(kF + 0.5, 1.5)).r, 0.0, 1.0);
 
   float3 outCol = ink;
   float outA = 0.0;
 
-  // Subtle baseline ticks at bottom so the meter span reads cleanly while paused.
-  if (pt.y >= H - 2.0) {
-    outCol = ink;
-    outA = 0.12 * maskX;
+  if (segMode >= 0.5) {
+    // Classic 3D Bevel: pixel-snapped segmented LED blocks on a clean well background.
+    float rawPitch = H < 70.0 ? 4.0 : 5.0;
+    float segPitch = max(3.0 / pr, floor(rawPitch * pr + 0.5) / pr);
+    float segGap = max(1.0 / pr, floor(1.5 * pr + 0.5) / pr);
+    float segBody = max(1.0 / pr, segPitch - segGap);
+    float numRows = max(floor(H / segPitch), 1.0);
+
+    float yBot = H - pt.y;
+    float segIdx = floor(yBot / segPitch);
+    float segLocal = yBot - segIdx * segPitch;
+
+    // Subtle bottom baseline ticks so the meter span reads cleanly when idle.
+    if (pt.y >= H - min(2.0, segBody)) {
+      outCol = ink;
+      outA = mix(0.12, 0.15, lt) * maskX;
+    }
+
+    bool inBody = (segIdx >= 0.0 && segIdx < numRows && segLocal >= 0.0 && segLocal < segBody);
+    if (inBody) {
+      float litRows = lvl > 0.015 ? clamp(floor(lvl * numRows + 0.35), 1.0, numRows) : 0.0;
+      if (segIdx < litRows) {
+        float vertT = clamp((segIdx + 0.5) / numRows, 0.0001, 1.0);
+        float grad = mix(0.45, 1.0, pow(vertT, 0.75));
+        float levelBoost = mix(0.85, 1.06, lvl);
+        float3 darkCol = mix(accent * 0.48, mix(accent, ink, 0.22), pow(vertT, 1.05));
+        float3 lightCol = mix(mix(bgTop, accent, 0.42), mix(accent, ink, 0.15), pow(vertT, 1.05));
+        outCol = mix(darkCol, lightCol, lt);
+        outA = clamp(grad * levelBoost, 0.42, 0.98) * maskX;
+      }
+
+      // Grid-aligned peak-hold LED block.
+      if (showPeaks > 0.5 && pk > 0.015) {
+        float pkIdx = clamp(floor(pk * numRows), 0.0, numRows - 1.0);
+        if (segIdx == pkIdx) {
+          outCol = mix(mix(accent, ink, 0.55), mix(accent, ink, 0.45), lt);
+          outA = 0.96 * maskX;
+        }
+      }
+    }
+  } else {
+    // Flat mode: solid vertical gradient bars + 2pt peak-hold cap + subtle baseline ticks.
+    float barTop = H * (1.0 - lvl);
+    float capH = 2.0;
+    float pkTop = clamp(H * (1.0 - pk) - capH, 0.0, max(H - capH, 0.0));
+
+    if (pt.y >= H - 2.0) {
+      outCol = ink;
+      outA = mix(0.12, 0.15, lt) * maskX;
+    }
+
+    if (lvl > 0.005 && pt.y >= barTop) {
+      float vertT = clamp((H - pt.y) / H, 0.0001, 1.0);
+      float grad = mix(0.32, 1.0, pow(vertT, 0.80));
+      float levelBoost = mix(0.80, 1.05, lvl);
+      float3 darkCol = mix(accent * 0.48, mix(accent, ink, 0.22), pow(vertT, 1.05));
+      float3 lightCol = mix(mix(bgTop, accent, 0.42), mix(accent, ink, 0.15), pow(vertT, 1.05));
+      outCol = mix(darkCol, lightCol, lt);
+      outA = clamp(grad * levelBoost, 0.30, 0.98) * maskX;
+    }
+
+    if (showPeaks > 0.5 && pk > 0.015 && pt.y >= pkTop && pt.y <= pkTop + capH) {
+      outCol = mix(mix(accent, ink, 0.55), mix(accent, ink, 0.45), lt);
+      outA = 0.95 * maskX;
+    }
   }
 
-  // Vertical dark-to-bright gradient matching the L/R level bars.
-  if (lvl > 0.005 && pt.y >= barTop) {
-    float vertT = clamp((H - pt.y) / H, 0.0001, 1.0);
-    float grad = mix(0.32, 1.0, pow(vertT, 0.80));
-    float levelBoost = mix(0.80, 1.05, lvl);
-    outCol = mix(accent * 0.48, mix(accent, ink, 0.22), pow(vertT, 1.05));
-    outA = clamp(grad * levelBoost, 0.30, 0.98) * maskX;
-  }
-
-  // Crisp 2pt peak-hold cap.
-  if (pk > 0.015 && pt.y >= pkTop && pt.y <= pkTop + capH) {
-    outCol = mix(accent, ink, 0.55);
-    outA = 0.95 * maskX;
-  }
-
+  outA *= clamp(meterAlpha, 0.0, 1.0);
   return half4(half3(outCol) * outA, outA);
 }
