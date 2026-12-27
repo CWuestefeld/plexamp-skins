@@ -1,0 +1,78 @@
+uniform float2 resolution;
+uniform float pixelRatio;
+uniform float clip;
+uniform float dispL;
+uniform float dispR;
+uniform float peakL;
+uniform float peakR;
+uniform float3 accent;
+uniform float3 ink;
+uniform float3 overloadCol;
+
+half4 main(float2 pt) {
+  float pr = max(pixelRatio, 1.0);
+  float W = max(resolution.x, 1.0);
+  float H = max(resolution.y, 1.0);
+  float aa = 0.75 / pr;
+  float cx = W * 0.5;
+  float cy = H * 0.5;
+
+  // Central overload squircle indicator.
+  float halfSq = min(9.5, H * 0.36);
+  float2 dSq = abs(pt - float2(cx, cy)) / max(halfSq, 1.0);
+  float dx2 = dSq.x * dSq.x;
+  float dy2 = dSq.y * dSq.y;
+  float sqDist = sqrt(sqrt(dx2 * dx2 + dy2 * dy2));
+  float sqEdge = aa / max(halfSq, 1.0);
+  float sqMask = 1.0 - smoothstep(1.0 - sqEdge, 1.0 + sqEdge, sqDist);
+
+  if (sqMask > 0.001) {
+    float cAmt = clamp(clip, 0.0, 1.0);
+    float rimMask = smoothstep(1.0 - 2.2 / max(halfSq, 1.0), 1.0 - 0.8 / max(halfSq, 1.0), sqDist) * sqMask;
+    float3 restCol = ink;
+    float restA = 0.10 * sqMask + 0.18 * rimMask;
+    float3 hotCol = mix(overloadCol, float3(1.0), 0.22 * cAmt * clamp(1.0 - sqDist, 0.0, 1.0));
+    float3 outCol = mix(restCol, hotCol, cAmt);
+    float outA = mix(restA, sqMask, cAmt);
+    return half4(half3(outCol) * outA, outA);
+  }
+
+  // Symmetric center-outward L <- [squircle] -> R level bars.
+  float innerOff = halfSq + 7.0;
+  float barLen = max(cx - innerOff, 1.0);
+  float halfBar = min(8.0, H * 0.29);
+  float yMask = 1.0 - smoothstep(halfBar - aa, halfBar + aa, abs(pt.y - cy));
+  if (yMask < 0.001) {
+    return half4(0.0);
+  }
+
+  bool isLeft = pt.x < cx - innerOff;
+  bool isRight = pt.x > cx + innerOff;
+  if (!isLeft && !isRight) {
+    return half4(0.0);
+  }
+
+  float uOut = isLeft ? clamp((cx - innerOff - pt.x) / barLen, 0.0, 1.0) : clamp((pt.x - (cx + innerOff)) / barLen, 0.0, 1.0);
+  float lvlH = isLeft ? clamp(dispL, 0.0, 1.0) : clamp(dispR, 0.0, 1.0);
+  float pkH = isLeft ? clamp(peakL, 0.0, 1.0) : clamp(peakR, 0.0, 1.0);
+
+  // Subtle resting track fill.
+  float3 outCol = ink;
+  float outA = 0.12 * yMask;
+
+  // Solid per-channel fill whose brightness is strictly proportional to that channel's level.
+  if (uOut <= lvlH && lvlH > 0.003) {
+    float b = pow(max(lvlH, 0.0001), 0.80);
+    outCol = mix(accent * 0.38, mix(accent, ink, 0.28), b);
+    outA = mix(0.32, 0.98, pow(max(lvlH, 0.0001), 0.72)) * yMask;
+  }
+
+  // Crisp 2pt vertical peak-hold tick.
+  float tickHalf = 1.0 / barLen;
+  if (pkH > 0.01 && abs(uOut - pkH) <= tickHalf) {
+    outCol = ink;
+    outA = 0.96 * yMask;
+  }
+
+  return half4(half3(outCol) * outA, outA);
+}

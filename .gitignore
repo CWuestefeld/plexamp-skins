@@ -1,0 +1,16 @@
+/reference-docs/
+/tools/
+
+# Packaged release bundles (attach to GitHub Releases instead)
+*.plexampskin
+*.zip
+
+# Secrets & local publish scripts
+.env
+.env.*
+*token*
+
+# Local scratch / debug outputs
+debug-*.png
+redraws*.json
+Thumbs.db
