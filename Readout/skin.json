@@ -116,9 +116,25 @@
       "group": "Meters",
       "label": "Show L/R Meters",
       "default": true
+    },
+    {
+      "key": "filterLinkedTracks",
+      "type": "bool",
+      "group": "Discovery",
+      "label": "Filter Linked Tracks",
+      "description": "Hide playing-track duplicates and filler titles (intro, interlude, outro, skit, segue, spoken, reprise, outtake, commentary)",
+      "default": true
+    },
+    {
+      "key": "hideSameArtistSimilar",
+      "type": "bool",
+      "group": "Discovery",
+      "label": "Hide Same Artist in Similar",
+      "description": "Hide all tracks by the playing artist in Similar (catches dash-suffixed remasters)",
+      "default": true
     }
   ],
-  "program": "// Readout v2: legibility-first horizontal player with 12-theme 5-color Oklab palette,\n// in-program flicker-free Oklab easing, artist photo modes, Flat vs. Classic 3D Bevel wells,\n// dual audio meters, rating picker, linked tracks, and auto-following queue.\nstate bool ratingOpen = false, linkedOpen = false, coverSwapped = false, palReady = false;\nstate float clip = 0.0, dispL = 0.0, dispR = 0.0, peakL = 0.0, peakR = 0.0, sref = 0.25;\nstate float barVal[64], peakVal[64], peakHold[64], peakVel[64];\nstate float palMix = 1.0, pIsLight = 0.0, tIsLight = 0.0, isLight = 0.0, meterAlpha = 1.0;\nstate color bgTop, bgDeep, ink, mutedCol, accent, ledOn, surface, overloadCol, onAccent, bevelFace, bevelFaceHover, bevelWell;\nstate color meterAccent, meterOverload;\nstate color pBgTop, pBgDeep, pInk, pMutedCol, pAccent, pLedOn, pSurface, pOverloadCol, pOnAccent, pBevelFace, pBevelFaceHover, pBevelWell;\nstate color tBgTop, tBgDeep, tInk, tMutedCol, tAccent, tLedOn, tSurface, tOverloadCol, tOnAccent, tBevelFace, tBevelFaceHover, tBevelWell;\nstate color bevelHi, bevelHiInner, bevelLo, bevelLoInner;\nstate color pBevelHi, pBevelHiInner, pBevelLo, pBevelLoInner;\nstate color tBevelHi, tBevelHiInner, tBevelLo, tBevelLoInner;\nstate color dim, rule, scrim, artPlaceholder;\n\nout string trackPad;\nout bool showArtistUpperLeft, hasArtistPhoto;\n\nfloat vivid(color c) { return skin.sat(c) * skin.val(c); }\n\nbool sameColor(color a, color b) {\n    float4 da = abs(float4(a) - float4(b));\n    return (da.r + da.g + da.b) < 0.015;\n}\n\nvoid main() {\n    // Evaluate all change detectors unconditionally every frame so internal state stays in sync.\n    bool artChanged = skin.changed(artId);\n    bool themeChanged = skin.changed(theme);\n    bool darkChanged = skin.changed(dark);\n    bool defaultArtChanged = skin.changed(upperLeftDefault);\n    bool ratingChanged = skin.changed(rating);\n    bool queueMoved = skin.changed(queueMoves);\n    bool bandsChanged = skin.changed(spectrumBands);\n    bool artPhotoChanged = skin.changed(artistPhoto);\n    bool intensityChanged = skin.changed(meterIntensity);\n    bool showLvlsChanged = skin.changed(showLevelMeters);\n\n    // Dismiss popovers immediately when rating changes or a new track begins.\n    if (ratingChanged) {\n        ratingOpen = false;\n    }\n    if (artChanged || queueMoved) {\n        ratingOpen = false;\n        linkedOpen = false;\n    }\n    if (defaultArtChanged) {\n        coverSwapped = false;\n    }\n\n    int themeIdx = int(theme + 0.5);\n    bool needPal = !palReady || themeChanged ||\n                   (themeIdx == 0 && (artChanged || darkChanged)) ||\n                   ((themeIdx == 1 || themeIdx == 7) && artChanged);\n\n    bool refreshAlpha = false;\n\n    if (needPal) {\n        if (palReady) {\n            // Snapshot current displayed colors so mid-transition changes stay seamless.\n            pBgTop = bgTop; pBgDeep = bgDeep; pInk = ink; pMutedCol = mutedCol; pAccent = accent; pLedOn = ledOn;\n            pSurface = surface; pOverloadCol = overloadCol; pOnAccent = onAccent;\n            pBevelFace = bevelFace; pBevelFaceHover = bevelFaceHover; pBevelWell = bevelWell;\n            pBevelHi = bevelHi; pBevelHiInner = bevelHiInner; pBevelLo = bevelLo; pBevelLoInner = bevelLoInner;\n            pIsLight = isLight;\n        }\n\n        int eff = (themeIdx == 0) ? (dark ? 1 : 7) : themeIdx;\n        tIsLight = (eff >= 7) ? 1.0 : 0.0;\n        bool customSurface = false;\n\n        if (eff == 1) {\n            // Dark / Harmonious: exact v1 artwork-derived HSV palette.\n            float v0 = vivid(art0), v1 = vivid(art1), v2 = vivid(art2), v3 = vivid(art3);\n            color best = art0;\n            float bestV = v0;\n            color second = art1;\n            float secondV = v1;\n            if (v1 > bestV) {\n                second = best; secondV = bestV;\n                best = art1; bestV = v1;\n            }\n            if (v2 > bestV) {\n                second = best; secondV = bestV;\n                best = art2; bestV = v2;\n            } else if (v2 > secondV) {\n                second = art2; secondV = v2;\n            }\n            if (v3 > bestV) {\n                second = best; secondV = bestV;\n                best = art3; bestV = v3;\n            } else if (v3 > secondV) {\n                second = art3; secondV = v3;\n            }\n\n            float chromaWeight = smoothstep(0.06, 0.20, bestV);\n            color fallback = #5ca8ff;\n            color seedCol = skin.mixc(fallback, best, chromaWeight);\n            float h = skin.hue(seedCol);\n            float sBest = skin.sat(seedCol);\n            float cScale = mix(0.65, 1.0, chromaWeight);\n\n            float secondWeight = smoothstep(0.06, 0.20, secondV);\n            float h2 = secondWeight > 0.25 ? skin.hue(second) : fract(h + 0.04);\n            float sSecond = secondWeight > 0.25 ? skin.sat(second) : sBest * 0.85;\n\n            tBgTop = skin.hsv(h, clamp(sBest * 0.80, 0.24, 0.52), 0.26);\n            tBgDeep = skin.hsv(h2, clamp(sSecond * 0.72, 0.20, 0.45), 0.15);\n            tSurface = skin.hsv(h, clamp(sBest * 0.62, 0.20, 0.40), 0.30);\n            customSurface = true;\n\n            tInk = skin.hsv(h, 0.05 * cScale, 0.96);\n            if (skin.contrast(tBgTop, tInk) < 9.5) {\n                tInk = skin.mixOk(tInk, #ffffff, 0.65);\n            }\n\n            tMutedCol = skin.hsv(h, 0.12 * cScale, 0.80);\n            if (skin.contrast(tBgTop, tMutedCol) < 5.2) {\n                tMutedCol = skin.mixOk(tMutedCol, #f7f8fa, 0.30);\n            }\n\n            tAccent = skin.hsv(h, clamp(max(sBest * 1.15, 0.46), 0.46, 0.72), 0.94);\n            if (skin.contrast(tBgTop, tAccent) < 5.5) {\n                tAccent = skin.mixOk(tAccent, #ffffff, 0.28);\n            }\n        } else if (eff == 7) {\n            // Light / Harmonious: paper-to-wash Oklab gradient with luminance bounds and 8-step contrast searches.\n            float v0 = vivid(art0), v1 = vivid(art1), v2 = vivid(art2), v3 = vivid(art3);\n            color best = art0;\n            float bestV = v0;\n            color second = art1;\n            float secondV = v1;\n            if (v1 > bestV) {\n                second = best; secondV = bestV;\n                best = art1; bestV = v1;\n            }\n            if (v2 > bestV) {\n                second = best; secondV = bestV;\n                best = art2; bestV = v2;\n            } else if (v2 > secondV) {\n                second = art2; secondV = v2;\n            }\n            if (v3 > bestV) {\n                second = best; secondV = bestV;\n                best = art3; bestV = v3;\n            } else if (v3 > secondV) {\n                second = art3; secondV = v3;\n            }\n\n            float chromaWeight = smoothstep(0.06, 0.20, bestV);\n            float secondWeight = smoothstep(0.06, 0.20, secondV);\n\n            color seedTop = skin.mixOk(#f7f1e5, best, 0.12 * chromaWeight);\n            color seedDeep = skin.mixOk(#dfd5c3, second, 0.32 * max(secondWeight, chromaWeight * 0.6));\n\n            // Clamp bgTop linear luminance to ~0.82-0.90.\n            tBgTop = seedTop;\n            float lumTop = skin.lumLin(tBgTop);\n            if (lumTop < 0.82) {\n                float loT = 0.0, hiT = 1.0;\n                for (int i = 0; i < 8; i++) {\n                    float mT = (loT + hiT) * 0.5;\n                    color cand = skin.mixOk(seedTop, #ffffff, mT);\n                    if (skin.lumLin(cand) >= 0.85) { hiT = mT; } else { loT = mT; }\n                }\n                tBgTop = skin.mixOk(seedTop, #ffffff, hiT);\n            } else if (lumTop > 0.90) {\n                float loT = 0.0, hiT = 1.0;\n                for (int i = 0; i < 8; i++) {\n                    float mT = (loT + hiT) * 0.5;\n                    color cand = skin.mixOk(seedTop, #dfd5c3, mT);\n                    if (skin.lumLin(cand) <= 0.86) { hiT = mT; } else { loT = mT; }\n                }\n                tBgTop = skin.mixOk(seedTop, #dfd5c3, hiT);\n            }\n\n            // Clamp bgDeep linear luminance to ~0.48-0.58.\n            tBgDeep = seedDeep;\n            float lumDeep = skin.lumLin(tBgDeep);\n            if (lumDeep < 0.48) {\n                float loT = 0.0, hiT = 1.0;\n                for (int i = 0; i < 8; i++) {\n                    float mT = (loT + hiT) * 0.5;\n                    color cand = skin.mixOk(seedDeep, #ffffff, mT);\n                    if (skin.lumLin(cand) >= 0.53) { hiT = mT; } else { loT = mT; }\n                }\n                tBgDeep = skin.mixOk(seedDeep, #ffffff, hiT);\n            } else if (lumDeep > 0.58) {\n                float loT = 0.0, hiT = 1.0;\n                for (int i = 0; i < 8; i++) {\n                    float mT = (loT + hiT) * 0.5;\n                    color cand = skin.mixOk(seedDeep, #262320, mT);\n                    if (skin.lumLin(cand) <= 0.53) { hiT = mT; } else { loT = mT; }\n                }\n                tBgDeep = skin.mixOk(seedDeep, #262320, hiT);\n            }\n\n            // Ensure bgTop stays lighter than bgDeep.\n            if (skin.lumLin(tBgTop) < skin.lumLin(tBgDeep)) {\n                color tmpBg = tBgTop;\n                tBgTop = tBgDeep;\n                tBgDeep = tmpBg;\n            }\n\n            color mid = skin.mixOk(tBgTop, tBgDeep, 0.5);\n            color bgWorst = skin.lumLin(mid) < skin.lumLin(tBgDeep) ? mid : tBgDeep;\n\n            tInk = skin.mixOk(#262320, best, 0.06 * chromaWeight);\n            if (skin.contrast(bgWorst, tInk) < 7.0) {\n                color origDeep = tBgDeep;\n                float loT = 0.0, hiT = 1.0;\n                for (int i = 0; i < 8; i++) {\n                    float mT = (loT + hiT) * 0.5;\n                    color cDeep = skin.mixOk(origDeep, #ffffff, mT);\n                    color cMid = skin.mixOk(tBgTop, cDeep, 0.5);\n                    color cWorst = skin.lumLin(cMid) < skin.lumLin(cDeep) ? cMid : cDeep;\n                    if (skin.contrast(cWorst, tInk) >= 7.0) { hiT = mT; } else { loT = mT; }\n                }\n                tBgDeep = skin.mixOk(origDeep, #ffffff, hiT);\n                mid = skin.mixOk(tBgTop, tBgDeep, 0.5);\n                bgWorst = skin.lumLin(mid) < skin.lumLin(tBgDeep) ? mid : tBgDeep;\n            }\n\n            tMutedCol = skin.mixOk(#554f47, best, 0.14 * chromaWeight);\n            if (skin.contrast(bgWorst, tMutedCol) < 4.5) {\n                color origMuted = tMutedCol;\n                float loT = 0.0, hiT = 1.0;\n                for (int i = 0; i < 8; i++) {\n                    float mT = (loT + hiT) * 0.5;\n                    color cand = skin.mixOk(origMuted, #000000, mT);\n                    if (skin.contrast(bgWorst, cand) >= 4.5) { hiT = mT; } else { loT = mT; }\n                }\n                tMutedCol = skin.mixOk(origMuted, #000000, hiT);\n            }\n\n            color accentSeed = vivid(artAccent) > 0.08 ? artAccent : (vivid(best) > 0.08 ? best : #1b497a);\n            tAccent = accentSeed;\n            if (skin.contrast(bgWorst, tAccent) < 4.5) {\n                float loT = 0.0, hiT = 1.0;\n                for (int i = 0; i < 8; i++) {\n                    float mT = (loT + hiT) * 0.5;\n                    color cand = skin.mixOk(accentSeed, #000000, mT);\n                    if (skin.contrast(bgWorst, cand) >= 4.5) { hiT = mT; } else { loT = mT; }\n                }\n                tAccent = skin.mixOk(accentSeed, #000000, hiT);\n            }\n        } else if (eff == 2) {\n            // Dark / White\n            tBgTop = #242a33; tBgDeep = #11151b; tInk = #d8dee9; tMutedCol = #9ba5b4; tAccent = #ffffff;\n        } else if (eff == 3) {\n            // Dark / Cyan (midnight-indigo base)\n            tBgTop = #1c2236; tBgDeep = #0d101b; tInk = #eef1f5; tMutedCol = #9ba5b4; tAccent = #00e5ff;\n        } else if (eff == 4) {\n            // Dark / Magenta (midnight-indigo base)\n            tBgTop = #1c2236; tBgDeep = #0d101b; tInk = #eef1f5; tMutedCol = #9ba5b4; tAccent = #ff6ce8;\n        } else if (eff == 5) {\n            // Dark / Yellow\n            tBgTop = #242a33; tBgDeep = #11151b; tInk = #eef1f5; tMutedCol = #9ba5b4; tAccent = #ffd43b;\n        } else if (eff == 6) {\n            // Dark / Green (CRT phosphor base)\n            tBgTop = #132218; tBgDeep = #080f0a; tInk = #d4ffe0; tMutedCol = #74b88a; tAccent = #00ff66;\n        } else if (eff == 8) {\n            // Light / Charcoal\n            tBgTop = #f7f1e5; tBgDeep = #dfd5c3; tInk = #38332e; tMutedCol = #554f47; tAccent = #141210;\n        } else if (eff == 9) {\n            // Light / Blue\n            tBgTop = #f7f1e5; tBgDeep = #dfd5c3; tInk = #262320; tMutedCol = #554f47; tAccent = #1b497a;\n        } else if (eff == 10) {\n            // Light / Green\n            tBgTop = #f7f1e5; tBgDeep = #dfd5c3; tInk = #262320; tMutedCol = #554f47; tAccent = #194f32;\n        } else {\n            // Light / Brick (11)\n            tBgTop = #f7f1e5; tBgDeep = #dfd5c3; tInk = #262320; tMutedCol = #554f47; tAccent = #8c2d25;\n        }\n\n        if (tIsLight > 0.5) {\n            tOverloadCol = #b3261e;\n            tSurface = skin.mixOk(tBgTop, #ffffff, 0.45);\n            tOnAccent = #ffffff;\n            tBevelWell = skin.mixOk(tBgDeep, #000000, 0.07);\n            tBevelFace = skin.mixOk(tBgTop, tBgDeep, 0.25);\n            tBevelFaceHover = skin.mixOk(tBevelFace, tAccent, 0.14);\n            // Opaque pre-mixed bevel rim tones (zero alpha bleed or double-blending).\n            tBevelHi = skin.mixOk(tBgTop, #ffffff, 0.85);\n            tBevelHiInner = skin.mixOk(tBgTop, #ffffff, 0.42);\n            tBevelLo = skin.mixOk(tBgDeep, #000000, 0.42);\n            tBevelLoInner = skin.mixOk(tBgDeep, #000000, 0.20);\n            // Brightened same-hue LED indicator color for light themes.\n            float4 acRGB = float4(tAccent);\n            float acChroma = max(acRGB.r, max(acRGB.g, acRGB.b)) - min(acRGB.r, min(acRGB.g, acRGB.b));\n            tLedOn = acChroma < 0.06\n                ? skin.mixOk(tAccent, #8a7e6e, 0.45)\n                : skin.hsv(skin.hue(tAccent), clamp(skin.sat(tAccent) * 1.18, 0.45, 0.96), 0.92);\n        } else {\n            tOverloadCol = #ff3b30;\n            if (!customSurface) {\n                tSurface = skin.mixOk(tBgTop, #ffffff, 0.06);\n            }\n            tOnAccent = tBgDeep;\n            // Slightly lightened dark wells complementing darkened light wells; brighter outset faces.\n            tBevelWell = skin.mixOk(tBgTop, tInk, 0.055);\n            tBevelFace = skin.mixOk(tBgTop, tInk, 0.13);\n            tBevelFaceHover = skin.mixOk(tBevelFace, tAccent, 0.18);\n            // Opaque pre-mixed bevel rim tones (zero alpha bleed or double-blending).\n            tBevelHi = skin.mixOk(tBgTop, #ffffff, 0.26);\n            tBevelHiInner = skin.mixOk(tBgTop, #ffffff, 0.12);\n            tBevelLo = skin.mixOk(tBgDeep, #000000, 0.62);\n            tBevelLoInner = skin.mixOk(tBgDeep, #000000, 0.34);\n            tLedOn = tAccent;\n        }\n\n        if (!palReady) {\n            bgTop = tBgTop; bgDeep = tBgDeep; ink = tInk; mutedCol = tMutedCol; accent = tAccent; ledOn = tLedOn;\n            surface = tSurface; overloadCol = tOverloadCol; onAccent = tOnAccent;\n            bevelFace = tBevelFace; bevelFaceHover = tBevelFaceHover; bevelWell = tBevelWell;\n            bevelHi = tBevelHi; bevelHiInner = tBevelHiInner; bevelLo = tBevelLo; bevelLoInner = tBevelLoInner;\n            isLight = tIsLight;\n            pBgTop = tBgTop; pBgDeep = tBgDeep; pInk = tInk; pMutedCol = tMutedCol; pAccent = tAccent; pLedOn = tLedOn;\n            pSurface = tSurface; pOverloadCol = tOverloadCol; pOnAccent = tOnAccent;\n            pBevelFace = tBevelFace; pBevelFaceHover = tBevelFaceHover; pBevelWell = tBevelWell;\n            pBevelHi = tBevelHi; pBevelHiInner = tBevelHiInner; pBevelLo = tBevelLo; pBevelLoInner = tBevelLoInner;\n            pIsLight = tIsLight;\n            palMix = 1.0;\n            palReady = true;\n            refreshAlpha = true;\n        } else {\n            palMix = 0.0;\n        }\n    }\n\n    // Finite 0.35s cubic ease-out in Oklab; snaps exactly and stops updating once settled.\n    if (palMix < 1.0) {\n        palMix = min(1.0, palMix + realDt / 0.35);\n        if (palMix >= 1.0) {\n            bgTop = tBgTop; bgDeep = tBgDeep; ink = tInk; mutedCol = tMutedCol; accent = tAccent; ledOn = tLedOn;\n            surface = tSurface; overloadCol = tOverloadCol; onAccent = tOnAccent;\n            bevelFace = tBevelFace; bevelFaceHover = tBevelFaceHover; bevelWell = tBevelWell;\n            bevelHi = tBevelHi; bevelHiInner = tBevelHiInner; bevelLo = tBevelLo; bevelLoInner = tBevelLoInner;\n            isLight = tIsLight;\n        } else {\n            float inv = 1.0 - palMix;\n            float e = 1.0 - inv * inv * inv;\n            bgTop = skin.mixOk(pBgTop, tBgTop, e);\n            bgDeep = skin.mixOk(pBgDeep, tBgDeep, e);\n            ink = skin.mixOk(pInk, tInk, e);\n            mutedCol = skin.mixOk(pMutedCol, tMutedCol, e);\n            accent = skin.mixOk(pAccent, tAccent, e);\n            ledOn = skin.mixOk(pLedOn, tLedOn, e);\n            surface = skin.mixOk(pSurface, tSurface, e);\n            overloadCol = skin.mixOk(pOverloadCol, tOverloadCol, e);\n            onAccent = skin.mixOk(pOnAccent, tOnAccent, e);\n            bevelFace = skin.mixOk(pBevelFace, tBevelFace, e);\n            bevelFaceHover = skin.mixOk(pBevelFaceHover, tBevelFaceHover, e);\n            bevelWell = skin.mixOk(pBevelWell, tBevelWell, e);\n            bevelHi = skin.mixOk(pBevelHi, tBevelHi, e);\n            bevelHiInner = skin.mixOk(pBevelHiInner, tBevelHiInner, e);\n            bevelLo = skin.mixOk(pBevelLo, tBevelLo, e);\n            bevelLoInner = skin.mixOk(pBevelLoInner, tBevelLoInner, e);\n            isLight = mix(pIsLight, tIsLight, e);\n        }\n        refreshAlpha = true;\n    }\n\n    if (refreshAlpha) {\n        dim = skin.alpha(skin.mixOk(ink, mutedCol, isLight), mix(0.42, 0.72, isLight));\n        rule = skin.alpha(ink, mix(0.14, 0.16, isLight));\n        scrim = skin.alpha(#000000, mix(0.44, 0.28, isLight));\n        artPlaceholder = skin.alpha(ink, mix(0.08, 0.07, isLight));\n    }\n\n    // Quiet-meter contrast & desaturation (applied across dark/light themes and Flat/3D wells).\n    int mInt = int(clamp(meterIntensity + 0.5, 0.0, 2.0));\n    if (refreshAlpha || intensityChanged) {\n        float desatAmt = (mInt == 2) ? 0.80 : ((mInt == 1) ? 0.52 : 0.0);\n        float ovDesatAmt = (mInt == 2) ? 0.82 : ((mInt == 1) ? 0.55 : 0.0);\n        meterAlpha = (mInt == 2) ? 0.25 : ((mInt == 1) ? 0.48 : 1.0);\n        meterAccent = skin.mixOk(accent, ink, desatAmt);\n        meterOverload = skin.mixOk(overloadCol, ink, ovDesatAmt);\n    }\n    float relScale = (mInt == 2) ? 0.40 : ((mInt == 1) ? 0.625 : 1.0);\n\n    // Artist photo swap & duplicate-cover detection.\n    showArtistUpperLeft = (int(upperLeftDefault + 0.5) == 1) != coverSwapped;\n    hasArtistPhoto = !(sameColor(artist0, art0) && sameColor(artist1, art1) &&\n                       sameColor(artist2, art2) && sameColor(artist3, art3) &&\n                       sameColor(artistAccent, artAccent) && abs(artistAspect - artAspect) < 0.005);\n\n    // Leading zero for single-digit track numbers (e.g. 1-01).\n    trackPad = (track.number > 0.5 && track.number < 9.5) ? \"0\" : \"\";\n\n    // Overload & L/R RMS dB meters (strictly dt-driven; skipped when hidden).\n    bool levelsOn = showLevelMeters > 0.5;\n    if (!levelsOn) {\n        if (showLvlsChanged) {\n            clip = 0.0; dispL = 0.0; dispR = 0.0; peakL = 0.0; peakR = 0.0;\n        }\n    } else if (dt > 0.0) {\n        clip = max(clip - dt * 1.6 * relScale, overload ? 1.0 : 0.0);\n        if (clip < 0.002) {\n            clip = 0.0;\n        }\n\n        float rawL = playing ? clamp((8.686 * log(max(levelL, 0.00001)) + 48.0) / 48.0, 0.0, 1.0) : 0.0;\n        float rawR = playing ? clamp((8.686 * log(max(levelR, 0.00001)) + 48.0) / 48.0, 0.0, 1.0) : 0.0;\n        float att = min(dt * 28.0, 1.0);\n        float rel = min(dt * 6.5 * relScale, 1.0);\n        dispL = rawL > dispL ? mix(dispL, rawL, att) : mix(dispL, rawL, rel);\n        dispR = rawR > dispR ? mix(dispR, rawR, att) : mix(dispR, rawR, rel);\n        if (dispL < 0.003 && rawL == 0.0) { dispL = 0.0; }\n        if (dispR < 0.003 && rawR == 0.0) { dispR = 0.0; }\n\n        peakL = max(max(peakL - dt * 0.28 * relScale, dispL), 0.0);\n        peakR = max(max(peakR - dt * 0.28 * relScale, dispR), 0.0);\n        if (peakL < 0.003 && dispL == 0.0) { peakL = 0.0; }\n        if (peakR < 0.003 && dispR == 0.0) { peakR = 0.0; }\n    }\n\n    // Hybrid soft-AGC reference: quiet intros sit lower while normal/loud tracks fill cleanly.\n    sref = max(skin.decay(playing ? peakmax : 0.0, 0.996), 0.25);\n\n    int artMode = int(artistPhoto + 0.5);\n    if (bandsChanged || artChanged || (artPhotoChanged && artMode == 2)) {\n        for (int i = 0; i < 64; i++) {\n            barVal[i] = 0.0;\n            peakVal[i] = 0.0;\n            peakHold[i] = 0.0;\n            peakVel[i] = 0.0;\n        }\n    }\n\n    // Spectrum band aggregation, bar ballistics & peak-hold gravity (strictly dt-driven).\n    if (artMode != 2 && dt > 0.0) {\n        int nBands = int(clamp(spectrumBands + 0.5, 10.0, 64.0));\n        float binsPerBand = 64.0 / float(nBands);\n        float attSpec = min(dt * 40.0, 1.0);\n        float relSpec = min(dt * 5.5 * relScale, 1.0);\n        float pkAccel = 2.8 * relScale;\n        float holdSec = max(spectrumPeakHold, 0.0);\n        bool peaksOn = holdSec >= 0.05;\n\n        for (int i = 0; i < 64; i++) {\n            if (i >= nBands) {\n                break;\n            }\n            float fStart = float(i) * binsPerBand;\n            float fEnd = fStart + binsPerBand;\n            int b0 = int(floor(fStart));\n            float sumVal = 0.0;\n            float sumW = 0.0;\n            for (int j = 0; j < 8; j++) {\n                int b = b0 + j;\n                if (b >= 64 || float(b) >= fEnd) {\n                    break;\n                }\n                float ov = min(float(b + 1), fEnd) - max(float(b), fStart);\n                if (ov > 0.0) {\n                    sumVal += spectrum[b] * ov;\n                    sumW += ov;\n                }\n            }\n            float avg = sumW > 0.0 ? (sumVal / sumW) : 0.0;\n            float target = playing ? pow(clamp((avg / sref - 0.06) / 0.94, 0.0, 1.0), 0.85) : 0.0;\n\n            float cur = barVal[i];\n            float nextBar = target > cur ? mix(cur, target, attSpec) : mix(cur, target, relSpec);\n            if (nextBar < 0.002 && target == 0.0) {\n                nextBar = 0.0;\n            }\n            barVal[i] = nextBar;\n\n            if (!peaksOn) {\n                peakVal[i] = 0.0;\n                peakHold[i] = 0.0;\n                peakVel[i] = 0.0;\n            } else if (nextBar >= peakVal[i]) {\n                peakVal[i] = nextBar;\n                peakHold[i] = holdSec;\n                peakVel[i] = 0.0;\n            } else if (peakHold[i] > 0.0) {\n                peakHold[i] = max(0.0, peakHold[i] - dt);\n            } else {\n                float vel = peakVel[i] + pkAccel * dt;\n                float nextPk = peakVal[i] - vel * dt;\n                if (nextPk <= nextBar) {\n                    nextPk = nextBar;\n                    vel = 0.0;\n                }\n                if (nextPk < 0.002 && nextBar == 0.0) {\n                    nextPk = 0.0;\n                    vel = 0.0;\n                }\n                peakVel[i] = vel;\n                peakVal[i] = nextPk;\n            }\n        }\n    }\n}\n\nvoid onTap(Tap t) {\n    if (t.node == nodes.ratingBtn) {\n        ratingOpen = !ratingOpen;\n        linkedOpen = false;\n        skin.haptic(\"tick\");\n    } else if (t.node == nodes.linkedBtn) {\n        linkedOpen = !linkedOpen;\n        ratingOpen = false;\n        skin.haptic(\"tick\");\n    } else if (t.node == nodes.coverSwapBtn) {\n        coverSwapped = !coverSwapped;\n        skin.haptic(\"tick\");\n    } else if (t.node == nodes.dismissOverlay || t.node == nodes.closeRating || t.node == nodes.closeLinked) {\n        ratingOpen = false;\n        linkedOpen = false;\n        skin.haptic(\"tick\");\n    }\n}\n",
+  "program": "// Readout v3: legibility-first horizontal player with 12-theme 5-color Oklab palette,\n// in-program flicker-free Oklab easing, artist photo modes, Flat vs. Classic 3D Bevel wells,\n// dual audio meters, fixed-width time readouts, rating picker, named Guest DJ badges,\n// linked tracks & linked artists discovery popups, and auto-following queue.\nstate bool ratingOpen = false, linkedOpen = false, linkedArtistsOpen = false, coverSwapped = false, palReady = false;\nstate bool linkedFilterOverride = false, linkedUnratedOnly = false, linkedArtistsAlbumMode = false, accSimilarOpen = true, accRelatedOpen = false, showRemaining = false;\nstate float clip = 0.0, dispL = 0.0, dispR = 0.0, peakL = 0.0, peakR = 0.0, sref = 0.25;\nstate float barVal[64], peakVal[64], peakHold[64], peakVel[64];\nstate float palMix = 1.0, pIsLight = 0.0, tIsLight = 0.0, isLight = 0.0, meterAlpha = 1.0;\nstate color bgTop, bgDeep, ink, mutedCol, accent, ledOn, surface, overloadCol, onAccent, bevelFace, bevelFaceHover, bevelWell;\nstate color meterAccent, meterOverload;\nstate color pBgTop, pBgDeep, pInk, pMutedCol, pAccent, pLedOn, pSurface, pOverloadCol, pOnAccent, pBevelFace, pBevelFaceHover, pBevelWell;\nstate color tBgTop, tBgDeep, tInk, tMutedCol, tAccent, tLedOn, tSurface, tOverloadCol, tOnAccent, tBevelFace, tBevelFaceHover, tBevelWell;\nstate color bevelHi, bevelHiInner, bevelLo, bevelLoInner;\nstate color pBevelHi, pBevelHiInner, pBevelLo, pBevelLoInner;\nstate color tBevelHi, tBevelHiInner, tBevelLo, tBevelLoInner;\nstate color dim, rule, scrim, artPlaceholder;\n\nout string trackPad, djName;\nout bool showArtistUpperLeft, hasArtistPhoto, linkedFilterOn, eNeg;\nout int tHours, tH100, tH10, tH1, tM10, tM1, tS10, tS1;\nout int eHours, eH100, eH10, eH1, eM10, eM1, eS10, eS1;\n\nfloat vivid(color c) { return skin.sat(c) * skin.val(c); }\n\nbool sameColor(color a, color b) {\n    float4 da = abs(float4(a) - float4(b));\n    return (da.r + da.g + da.b) < 0.015;\n}\n\nstring djLabel(string id) {\n    string l = id.lower();\n    return l == \"twin\" ? \"Twin\" :\n           l == \"twofer\" ? \"Twofer\" :\n           l == \"stretch\" ? \"Stretch\" :\n           l == \"radio\" ? \"Radio\" :\n           l == \"anno\" ? \"Anno\" :\n           l == \"groupie\" ? \"Groupie\" : \"\";\n}\n\nbool isFillerTitle(string t) {\n    string l = t.lower();\n    return l.contains(\"intro\") || l.contains(\"interlude\") || l.contains(\"outro\") ||\n           l.contains(\"skit\") || l.contains(\"segue\") || l.contains(\"spoken\") ||\n           l.contains(\"reprise\") || l.contains(\"outtake\") || l.contains(\"commentary\");\n}\n\n// Compares normalized titles symmetrically, truncating each side at the first\n// '(', '[', or '{' (40, 91, 123), collapsing spaces/'-', and trimming edges.\nbool sameNormalizedTitle(string a, string b) {\n    string al = a.lower();\n    string bl = b.lower();\n    int lenA = al.length;\n    int lenB = bl.length;\n    int ia = 0, ib = 0;\n    bool wroteA = false, wroteB = false, pendA = false, pendB = false;\n    bool haveA = false, haveB = false;\n    int outA = -1, outB = -1;\n    for (int k = 0; k < 128; k++) {\n        if (!haveA) {\n            if (ia >= lenA) { outA = -1; haveA = true; }\n            else {\n                int ca = al.code(ia);\n                if (ca == 40 || ca == 91 || ca == 123) { outA = -1; haveA = true; }\n                else if (ca == 32 || ca == 45) {\n                    if (wroteA) { pendA = true; }\n                    ia++;\n                } else if (pendA) {\n                    pendA = false; outA = 32; haveA = true;\n                } else {\n                    outA = ca; wroteA = true; ia++; haveA = true;\n                }\n            }\n        }\n        if (!haveB) {\n            if (ib >= lenB) { outB = -1; haveB = true; }\n            else {\n                int cb = bl.code(ib);\n                if (cb == 40 || cb == 91 || cb == 123) { outB = -1; haveB = true; }\n                else if (cb == 32 || cb == 45) {\n                    if (wroteB) { pendB = true; }\n                    ib++;\n                } else if (pendB) {\n                    pendB = false; outB = 32; haveB = true;\n                } else {\n                    outB = cb; wroteB = true; ib++; haveB = true;\n                }\n            }\n        }\n        if (haveA && haveB) {\n            if (outA != outB) { return false; }\n            if (outA == -1) { return wroteA && wroteB; }\n            haveA = false; haveB = false;\n        }\n    }\n    return wroteA && wroteB;\n}\n\n// Compares artist names ignoring case and a leading 'the ' (e.g. 'The Scorpions' == 'Scorpions').\nbool sameArtistName(string a, string b) {\n    string al = a.lower();\n    string bl = b.lower();\n    int lenA = al.length;\n    int lenB = bl.length;\n    int ia = 0, ib = 0;\n    if (al.starts(\"the \")) { ia = 4; }\n    if (bl.starts(\"the \")) { ib = 4; }\n    if (ia >= lenA || ib >= lenB) { return false; }\n    for (int k = 0; k < 96; k++) {\n        bool endA = (ia + k) >= lenA;\n        bool endB = (ib + k) >= lenB;\n        if (endA && endB) { return true; }\n        if (endA != endB) { return false; }\n        if (al.code(ia + k) != bl.code(ib + k)) { return false; }\n    }\n    return true;\n}\n\nbool isSameArtist(string itemArt, string playingArt, bool sameFlag) {\n    return sameFlag || sameArtistName(itemArt, playingArt);\n}\n\nbool showSimilarItem(string title, string itemArt, string playingTitle, string playingArt, bool sameFlag, bool doFilter, bool hideSame) {\n    if (!doFilter) { return true; }\n    bool sameArt = isSameArtist(itemArt, playingArt, sameFlag);\n    if (hideSame && sameArt) { return false; }\n    if (sameArt && sameNormalizedTitle(title, playingTitle)) { return false; }\n    if (isFillerTitle(title)) { return false; }\n    return true;\n}\n\nbool showOtherItem(string title, string itemArt, string playingArt, bool sameFlag, bool doFilter) {\n    if (isSameArtist(itemArt, playingArt, sameFlag)) { return false; }\n    if (doFilter && isFillerTitle(title)) { return false; }\n    return true;\n}\n\nvoid main() {\n    // Evaluate all change detectors unconditionally every frame so internal state stays in sync.\n    bool artChanged = skin.changed(artId);\n    bool themeChanged = skin.changed(theme);\n    bool darkChanged = skin.changed(dark);\n    bool defaultArtChanged = skin.changed(upperLeftDefault);\n    bool ratingChanged = skin.changed(rating);\n    bool queueMoved = skin.changed(queueMoves);\n    bool bandsChanged = skin.changed(spectrumBands);\n    bool artPhotoChanged = skin.changed(artistPhoto);\n    bool intensityChanged = skin.changed(meterIntensity);\n    bool showLvlsChanged = skin.changed(showLevelMeters);\n    bool filterSettingChanged = skin.changed(filterLinkedTracks);\n\n    // Keep header Filter toggle in sync with Settings without mutating the setting itself.\n    if (filterSettingChanged) {\n        linkedFilterOverride = false;\n    }\n    bool baseFilter = filterLinkedTracks > 0.5;\n    linkedFilterOn = linkedFilterOverride ? !baseFilter : baseFilter;\n\n    // Dismiss popovers immediately when rating changes or a new track begins.\n    if (ratingChanged) {\n        ratingOpen = false;\n    }\n    if (artChanged || queueMoved) {\n        ratingOpen = false;\n        linkedOpen = false;\n        linkedArtistsOpen = false;\n        accSimilarOpen = similarTracks.length > 0;\n        accRelatedOpen = !accSimilarOpen && relatedTracks.length > 0;\n    }\n    if (defaultArtChanged) {\n        coverSwapped = false;\n    }\n\n    int themeIdx = int(theme + 0.5);\n    bool needPal = !palReady || themeChanged ||\n                   (themeIdx == 0 && (artChanged || darkChanged)) ||\n                   ((themeIdx == 1 || themeIdx == 7) && artChanged);\n\n    bool refreshAlpha = false;\n\n    if (needPal) {\n        if (palReady) {\n            // Snapshot current displayed colors so mid-transition changes stay seamless.\n            pBgTop = bgTop; pBgDeep = bgDeep; pInk = ink; pMutedCol = mutedCol; pAccent = accent; pLedOn = ledOn;\n            pSurface = surface; pOverloadCol = overloadCol; pOnAccent = onAccent;\n            pBevelFace = bevelFace; pBevelFaceHover = bevelFaceHover; pBevelWell = bevelWell;\n            pBevelHi = bevelHi; pBevelHiInner = bevelHiInner; pBevelLo = bevelLo; pBevelLoInner = bevelLoInner;\n            pIsLight = isLight;\n        }\n\n        int eff = (themeIdx == 0) ? (dark ? 1 : 7) : themeIdx;\n        tIsLight = (eff >= 7) ? 1.0 : 0.0;\n        bool customSurface = false;\n\n        if (eff == 1) {\n            // Dark / Harmonious: exact v1 artwork-derived HSV palette.\n            float v0 = vivid(art0), v1 = vivid(art1), v2 = vivid(art2), v3 = vivid(art3);\n            color best = art0;\n            float bestV = v0;\n            color second = art1;\n            float secondV = v1;\n            if (v1 > bestV) {\n                second = best; secondV = bestV;\n                best = art1; bestV = v1;\n            }\n            if (v2 > bestV) {\n                second = best; secondV = bestV;\n                best = art2; bestV = v2;\n            } else if (v2 > secondV) {\n                second = art2; secondV = v2;\n            }\n            if (v3 > bestV) {\n                second = best; secondV = bestV;\n                best = art3; bestV = v3;\n            } else if (v3 > secondV) {\n                second = art3; secondV = v3;\n            }\n\n            float chromaWeight = smoothstep(0.06, 0.20, bestV);\n            color fallback = #5ca8ff;\n            color seedCol = skin.mixc(fallback, best, chromaWeight);\n            float h = skin.hue(seedCol);\n            float sBest = skin.sat(seedCol);\n            float cScale = mix(0.65, 1.0, chromaWeight);\n\n            float secondWeight = smoothstep(0.06, 0.20, secondV);\n            float h2 = secondWeight > 0.25 ? skin.hue(second) : fract(h + 0.04);\n            float sSecond = secondWeight > 0.25 ? skin.sat(second) : sBest * 0.85;\n\n            tBgTop = skin.hsv(h, clamp(sBest * 0.80, 0.24, 0.52), 0.26);\n            tBgDeep = skin.hsv(h2, clamp(sSecond * 0.72, 0.20, 0.45), 0.15);\n            tSurface = skin.hsv(h, clamp(sBest * 0.62, 0.20, 0.40), 0.30);\n            customSurface = true;\n\n            tInk = skin.hsv(h, 0.05 * cScale, 0.96);\n            if (skin.contrast(tBgTop, tInk) < 9.5) {\n                tInk = skin.mixOk(tInk, #ffffff, 0.65);\n            }\n\n            tMutedCol = skin.hsv(h, 0.12 * cScale, 0.80);\n            if (skin.contrast(tBgTop, tMutedCol) < 5.2) {\n                tMutedCol = skin.mixOk(tMutedCol, #f7f8fa, 0.30);\n            }\n\n            tAccent = skin.hsv(h, clamp(max(sBest * 1.15, 0.46), 0.46, 0.72), 0.94);\n            if (skin.contrast(tBgTop, tAccent) < 5.5) {\n                tAccent = skin.mixOk(tAccent, #ffffff, 0.28);\n            }\n        } else if (eff == 7) {\n            // Light / Harmonious: paper-to-wash Oklab gradient with luminance bounds and 8-step contrast searches.\n            float v0 = vivid(art0), v1 = vivid(art1), v2 = vivid(art2), v3 = vivid(art3);\n            color best = art0;\n            float bestV = v0;\n            color second = art1;\n            float secondV = v1;\n            if (v1 > bestV) {\n                second = best; secondV = bestV;\n                best = art1; bestV = v1;\n            }\n            if (v2 > bestV) {\n                second = best; secondV = bestV;\n                best = art2; bestV = v2;\n            } else if (v2 > secondV) {\n                second = art2; secondV = v2;\n            }\n            if (v3 > bestV) {\n                second = best; secondV = bestV;\n                best = art3; bestV = v3;\n            } else if (v3 > secondV) {\n                second = art3; secondV = v3;\n            }\n\n            float chromaWeight = smoothstep(0.06, 0.20, bestV);\n            float secondWeight = smoothstep(0.06, 0.20, secondV);\n\n            color seedTop = skin.mixOk(#f7f1e5, best, 0.12 * chromaWeight);\n            color seedDeep = skin.mixOk(#dfd5c3, second, 0.32 * max(secondWeight, chromaWeight * 0.6));\n\n            // Clamp bgTop linear luminance to ~0.82-0.90.\n            tBgTop = seedTop;\n            float lumTop = skin.lumLin(tBgTop);\n            if (lumTop < 0.82) {\n                float loT = 0.0, hiT = 1.0;\n                for (int i = 0; i < 8; i++) {\n                    float mT = (loT + hiT) * 0.5;\n                    color cand = skin.mixOk(seedTop, #ffffff, mT);\n                    if (skin.lumLin(cand) >= 0.85) { hiT = mT; } else { loT = mT; }\n                }\n                tBgTop = skin.mixOk(seedTop, #ffffff, hiT);\n            } else if (lumTop > 0.90) {\n                float loT = 0.0, hiT = 1.0;\n                for (int i = 0; i < 8; i++) {\n                    float mT = (loT + hiT) * 0.5;\n                    color cand = skin.mixOk(seedTop, #dfd5c3, mT);\n                    if (skin.lumLin(cand) <= 0.86) { hiT = mT; } else { loT = mT; }\n                }\n                tBgTop = skin.mixOk(seedTop, #dfd5c3, hiT);\n            }\n\n            // Clamp bgDeep linear luminance to ~0.48-0.58.\n            tBgDeep = seedDeep;\n            float lumDeep = skin.lumLin(tBgDeep);\n            if (lumDeep < 0.48) {\n                float loT = 0.0, hiT = 1.0;\n                for (int i = 0; i < 8; i++) {\n                    float mT = (loT + hiT) * 0.5;\n                    color cand = skin.mixOk(seedDeep, #ffffff, mT);\n                    if (skin.lumLin(cand) >= 0.53) { hiT = mT; } else { loT = mT; }\n                }\n                tBgDeep = skin.mixOk(seedDeep, #ffffff, hiT);\n            } else if (lumDeep > 0.58) {\n                float loT = 0.0, hiT = 1.0;\n                for (int i = 0; i < 8; i++) {\n                    float mT = (loT + hiT) * 0.5;\n                    color cand = skin.mixOk(seedDeep, #262320, mT);\n                    if (skin.lumLin(cand) <= 0.53) { hiT = mT; } else { loT = mT; }\n                }\n                tBgDeep = skin.mixOk(seedDeep, #262320, hiT);\n            }\n\n            // Ensure bgTop stays lighter than bgDeep.\n            if (skin.lumLin(tBgTop) < skin.lumLin(tBgDeep)) {\n                color tmpBg = tBgTop;\n                tBgTop = tBgDeep;\n                tBgDeep = tmpBg;\n            }\n\n            color mid = skin.mixOk(tBgTop, tBgDeep, 0.5);\n            color bgWorst = skin.lumLin(mid) < skin.lumLin(tBgDeep) ? mid : tBgDeep;\n\n            tInk = skin.mixOk(#262320, best, 0.06 * chromaWeight);\n            if (skin.contrast(bgWorst, tInk) < 7.0) {\n                color origDeep = tBgDeep;\n                float loT = 0.0, hiT = 1.0;\n                for (int i = 0; i < 8; i++) {\n                    float mT = (loT + hiT) * 0.5;\n                    color cDeep = skin.mixOk(origDeep, #ffffff, mT);\n                    color cMid = skin.mixOk(tBgTop, cDeep, 0.5);\n                    color cWorst = skin.lumLin(cMid) < skin.lumLin(cDeep) ? cMid : cDeep;\n                    if (skin.contrast(cWorst, tInk) >= 7.0) { hiT = mT; } else { loT = mT; }\n                }\n                tBgDeep = skin.mixOk(origDeep, #ffffff, hiT);\n                mid = skin.mixOk(tBgTop, tBgDeep, 0.5);\n                bgWorst = skin.lumLin(mid) < skin.lumLin(tBgDeep) ? mid : tBgDeep;\n            }\n\n            tMutedCol = skin.mixOk(#554f47, best, 0.14 * chromaWeight);\n            if (skin.contrast(bgWorst, tMutedCol) < 4.5) {\n                color origMuted = tMutedCol;\n                float loT = 0.0, hiT = 1.0;\n                for (int i = 0; i < 8; i++) {\n                    float mT = (loT + hiT) * 0.5;\n                    color cand = skin.mixOk(origMuted, #000000, mT);\n                    if (skin.contrast(bgWorst, cand) >= 4.5) { hiT = mT; } else { loT = mT; }\n                }\n                tMutedCol = skin.mixOk(origMuted, #000000, hiT);\n            }\n\n            color accentSeed = vivid(artAccent) > 0.08 ? artAccent : (vivid(best) > 0.08 ? best : #1b497a);\n            tAccent = accentSeed;\n            if (skin.contrast(bgWorst, tAccent) < 4.5) {\n                float loT = 0.0, hiT = 1.0;\n                for (int i = 0; i < 8; i++) {\n                    float mT = (loT + hiT) * 0.5;\n                    color cand = skin.mixOk(accentSeed, #000000, mT);\n                    if (skin.contrast(bgWorst, cand) >= 4.5) { hiT = mT; } else { loT = mT; }\n                }\n                tAccent = skin.mixOk(accentSeed, #000000, hiT);\n            }\n        } else if (eff == 2) {\n            // Dark / White\n            tBgTop = #242a33; tBgDeep = #11151b; tInk = #d8dee9; tMutedCol = #9ba5b4; tAccent = #ffffff;\n        } else if (eff == 3) {\n            // Dark / Cyan (midnight-indigo base)\n            tBgTop = #1c2236; tBgDeep = #0d101b; tInk = #eef1f5; tMutedCol = #9ba5b4; tAccent = #00e5ff;\n        } else if (eff == 4) {\n            // Dark / Magenta (midnight-indigo base)\n            tBgTop = #1c2236; tBgDeep = #0d101b; tInk = #eef1f5; tMutedCol = #9ba5b4; tAccent = #ff6ce8;\n        } else if (eff == 5) {\n            // Dark / Yellow\n            tBgTop = #242a33; tBgDeep = #11151b; tInk = #eef1f5; tMutedCol = #9ba5b4; tAccent = #ffd43b;\n        } else if (eff == 6) {\n            // Dark / Green (CRT phosphor base)\n            tBgTop = #132218; tBgDeep = #080f0a; tInk = #d4ffe0; tMutedCol = #74b88a; tAccent = #00ff66;\n        } else if (eff == 8) {\n            // Light / Charcoal\n            tBgTop = #f7f1e5; tBgDeep = #dfd5c3; tInk = #38332e; tMutedCol = #554f47; tAccent = #141210;\n        } else if (eff == 9) {\n            // Light / Blue\n            tBgTop = #f7f1e5; tBgDeep = #dfd5c3; tInk = #262320; tMutedCol = #554f47; tAccent = #1b497a;\n        } else if (eff == 10) {\n            // Light / Green\n            tBgTop = #f7f1e5; tBgDeep = #dfd5c3; tInk = #262320; tMutedCol = #554f47; tAccent = #194f32;\n        } else {\n            // Light / Brick (11)\n            tBgTop = #f7f1e5; tBgDeep = #dfd5c3; tInk = #262320; tMutedCol = #554f47; tAccent = #8c2d25;\n        }\n\n        if (tIsLight > 0.5) {\n            tOverloadCol = #b3261e;\n            tSurface = skin.mixOk(tBgTop, #ffffff, 0.45);\n            tOnAccent = #ffffff;\n            tBevelWell = skin.mixOk(tBgDeep, #000000, 0.07);\n            tBevelFace = skin.mixOk(tBgTop, tBgDeep, 0.25);\n            tBevelFaceHover = skin.mixOk(tBevelFace, tAccent, 0.14);\n            // Opaque pre-mixed bevel rim tones (zero alpha bleed or double-blending).\n            tBevelHi = skin.mixOk(tBgTop, #ffffff, 0.85);\n            tBevelHiInner = skin.mixOk(tBgTop, #ffffff, 0.42);\n            tBevelLo = skin.mixOk(tBgDeep, #000000, 0.42);\n            tBevelLoInner = skin.mixOk(tBgDeep, #000000, 0.20);\n            // Brightened same-hue LED indicator color for light themes.\n            float4 acRGB = float4(tAccent);\n            float acChroma = max(acRGB.r, max(acRGB.g, acRGB.b)) - min(acRGB.r, min(acRGB.g, acRGB.b));\n            tLedOn = acChroma < 0.06\n                ? skin.mixOk(tAccent, #8a7e6e, 0.45)\n                : skin.hsv(skin.hue(tAccent), clamp(skin.sat(tAccent) * 1.18, 0.45, 0.96), 0.92);\n        } else {\n            tOverloadCol = #ff3b30;\n            if (!customSurface) {\n                tSurface = skin.mixOk(tBgTop, #ffffff, 0.06);\n            }\n            tOnAccent = tBgDeep;\n            // Slightly lightened dark wells complementing darkened light wells; brighter outset faces.\n            tBevelWell = skin.mixOk(tBgTop, tInk, 0.055);\n            tBevelFace = skin.mixOk(tBgTop, tInk, 0.13);\n            tBevelFaceHover = skin.mixOk(tBevelFace, tAccent, 0.18);\n            // Opaque pre-mixed bevel rim tones (zero alpha bleed or double-blending).\n            tBevelHi = skin.mixOk(tBgTop, #ffffff, 0.26);\n            tBevelHiInner = skin.mixOk(tBgTop, #ffffff, 0.12);\n            tBevelLo = skin.mixOk(tBgDeep, #000000, 0.62);\n            tBevelLoInner = skin.mixOk(tBgDeep, #000000, 0.34);\n            tLedOn = tAccent;\n        }\n\n        if (!palReady) {\n            bgTop = tBgTop; bgDeep = tBgDeep; ink = tInk; mutedCol = tMutedCol; accent = tAccent; ledOn = tLedOn;\n            surface = tSurface; overloadCol = tOverloadCol; onAccent = tOnAccent;\n            bevelFace = tBevelFace; bevelFaceHover = tBevelFaceHover; bevelWell = tBevelWell;\n            bevelHi = tBevelHi; bevelHiInner = tBevelHiInner; bevelLo = tBevelLo; bevelLoInner = tBevelLoInner;\n            isLight = tIsLight;\n            pBgTop = tBgTop; pBgDeep = tBgDeep; pInk = tInk; pMutedCol = tMutedCol; pAccent = tAccent; pLedOn = tLedOn;\n            pSurface = tSurface; pOverloadCol = tOverloadCol; pOnAccent = tOnAccent;\n            pBevelFace = tBevelFace; pBevelFaceHover = tBevelFaceHover; pBevelWell = tBevelWell;\n            pBevelHi = tBevelHi; pBevelHiInner = tBevelHiInner; pBevelLo = tBevelLo; pBevelLoInner = tBevelLoInner;\n            pIsLight = tIsLight;\n            palMix = 1.0;\n            palReady = true;\n            refreshAlpha = true;\n        } else {\n            palMix = 0.0;\n        }\n    }\n\n    // Finite 0.35s cubic ease-out in Oklab; snaps exactly and stops updating once settled.\n    if (palMix < 1.0) {\n        palMix = min(1.0, palMix + realDt / 0.35);\n        if (palMix >= 1.0) {\n            bgTop = tBgTop; bgDeep = tBgDeep; ink = tInk; mutedCol = tMutedCol; accent = tAccent; ledOn = tLedOn;\n            surface = tSurface; overloadCol = tOverloadCol; onAccent = tOnAccent;\n            bevelFace = tBevelFace; bevelFaceHover = tBevelFaceHover; bevelWell = tBevelWell;\n            bevelHi = tBevelHi; bevelHiInner = tBevelHiInner; bevelLo = tBevelLo; bevelLoInner = tBevelLoInner;\n            isLight = tIsLight;\n        } else {\n            float inv = 1.0 - palMix;\n            float e = 1.0 - inv * inv * inv;\n            bgTop = skin.mixOk(pBgTop, tBgTop, e);\n            bgDeep = skin.mixOk(pBgDeep, tBgDeep, e);\n            ink = skin.mixOk(pInk, tInk, e);\n            mutedCol = skin.mixOk(pMutedCol, tMutedCol, e);\n            accent = skin.mixOk(pAccent, tAccent, e);\n            ledOn = skin.mixOk(pLedOn, tLedOn, e);\n            surface = skin.mixOk(pSurface, tSurface, e);\n            overloadCol = skin.mixOk(pOverloadCol, tOverloadCol, e);\n            onAccent = skin.mixOk(pOnAccent, tOnAccent, e);\n            bevelFace = skin.mixOk(pBevelFace, tBevelFace, e);\n            bevelFaceHover = skin.mixOk(pBevelFaceHover, tBevelFaceHover, e);\n            bevelWell = skin.mixOk(pBevelWell, tBevelWell, e);\n            bevelHi = skin.mixOk(pBevelHi, tBevelHi, e);\n            bevelHiInner = skin.mixOk(pBevelHiInner, tBevelHiInner, e);\n            bevelLo = skin.mixOk(pBevelLo, tBevelLo, e);\n            bevelLoInner = skin.mixOk(pBevelLoInner, tBevelLoInner, e);\n            isLight = mix(pIsLight, tIsLight, e);\n        }\n        refreshAlpha = true;\n    }\n\n    if (refreshAlpha) {\n        dim = skin.alpha(skin.mixOk(ink, mutedCol, isLight), mix(0.42, 0.72, isLight));\n        rule = skin.alpha(ink, mix(0.14, 0.16, isLight));\n        scrim = skin.alpha(#000000, mix(0.44, 0.28, isLight));\n        artPlaceholder = skin.alpha(ink, mix(0.08, 0.07, isLight));\n    }\n\n    // Quiet-meter contrast & desaturation (applied across dark/light themes and Flat/3D wells).\n    int mInt = int(clamp(meterIntensity + 0.5, 0.0, 2.0));\n    if (refreshAlpha || intensityChanged) {\n        float desatAmt = (mInt == 2) ? 0.80 : ((mInt == 1) ? 0.52 : 0.0);\n        float ovDesatAmt = (mInt == 2) ? 0.82 : ((mInt == 1) ? 0.55 : 0.0);\n        meterAlpha = (mInt == 2) ? 0.25 : ((mInt == 1) ? 0.48 : 1.0);\n        meterAccent = skin.mixOk(accent, ink, desatAmt);\n        meterOverload = skin.mixOk(overloadCol, ink, ovDesatAmt);\n    }\n    float relScale = (mInt == 2) ? 0.40 : ((mInt == 1) ? 0.625 : 1.0);\n\n    // Artist photo swap & duplicate-cover detection.\n    showArtistUpperLeft = (int(upperLeftDefault + 0.5) == 1) != coverSwapped;\n    hasArtistPhoto = !(sameColor(artist0, art0) && sameColor(artist1, art1) &&\n                       sameColor(artist2, art2) && sameColor(artist3, art3) &&\n                       sameColor(artistAccent, artAccent) && abs(artistAspect - artAspect) < 0.005);\n\n    // Leading zero for single-digit track numbers (e.g. 1-01).\n    trackPad = (track.number > 0.5 && track.number < 9.5) ? \"0\" : \"\";\n    djName = djLabel(track.dj);\n\n    // Individual digits for jitter-free Inter Bold time readouts (supports multi-hour tracks/audiobooks up to 999:59:59).\n    int posSec = int(max(floor(position + 0.0001), 0.0));\n    int posH = posSec / 3600;\n    int posM = (posSec % 3600) / 60;\n    int posS = posSec % 60;\n    tHours = posH;\n    tH100 = (posH / 100) % 10;\n    tH10 = (posH / 10) % 10;\n    tH1 = posH % 10;\n    tM10 = posM / 10;\n    tM1 = posM % 10;\n    tS10 = posS / 10;\n    tS1 = posS % 10;\n\n    int durSec = int(max(floor(duration + 0.0001), 0.0));\n    int remSec = int(max(float(durSec - posSec), 0.0));\n    int endSec = showRemaining ? remSec : durSec;\n    eNeg = showRemaining && remSec > 0;\n    int endH = endSec / 3600;\n    int endM = (endSec % 3600) / 60;\n    int endS = endSec % 60;\n    eHours = endH;\n    eH100 = (endH / 100) % 10;\n    eH10 = (endH / 10) % 10;\n    eH1 = endH % 10;\n    eM10 = endM / 10;\n    eM1 = endM % 10;\n    eS10 = endS / 10;\n    eS1 = endS % 10;\n\n    // Overload & L/R RMS dB meters (strictly dt-driven; skipped when hidden).\n    bool levelsOn = showLevelMeters > 0.5;\n    if (!levelsOn) {\n        if (showLvlsChanged) {\n            clip = 0.0; dispL = 0.0; dispR = 0.0; peakL = 0.0; peakR = 0.0;\n        }\n    } else if (dt > 0.0) {\n        clip = max(clip - dt * 1.6 * relScale, overload ? 1.0 : 0.0);\n        if (clip < 0.002) {\n            clip = 0.0;\n        }\n\n        float rawL = playing ? clamp((8.686 * log(max(levelL, 0.00001)) + 48.0) / 48.0, 0.0, 1.0) : 0.0;\n        float rawR = playing ? clamp((8.686 * log(max(levelR, 0.00001)) + 48.0) / 48.0, 0.0, 1.0) : 0.0;\n        float att = min(dt * 28.0, 1.0);\n        float rel = min(dt * 6.5 * relScale, 1.0);\n        dispL = rawL > dispL ? mix(dispL, rawL, att) : mix(dispL, rawL, rel);\n        dispR = rawR > dispR ? mix(dispR, rawR, att) : mix(dispR, rawR, rel);\n        if (dispL < 0.003 && rawL == 0.0) { dispL = 0.0; }\n        if (dispR < 0.003 && rawR == 0.0) { dispR = 0.0; }\n\n        peakL = max(max(peakL - dt * 0.28 * relScale, dispL), 0.0);\n        peakR = max(max(peakR - dt * 0.28 * relScale, dispR), 0.0);\n        if (peakL < 0.003 && dispL == 0.0) { peakL = 0.0; }\n        if (peakR < 0.003 && dispR == 0.0) { peakR = 0.0; }\n    }\n\n    // Hybrid soft-AGC reference: quiet intros sit lower while normal/loud tracks fill cleanly.\n    sref = max(skin.decay(playing ? peakmax : 0.0, 0.996), 0.25);\n\n    int artMode = int(artistPhoto + 0.5);\n    if (bandsChanged || artChanged || (artPhotoChanged && artMode == 2)) {\n        for (int i = 0; i < 64; i++) {\n            barVal[i] = 0.0;\n            peakVal[i] = 0.0;\n            peakHold[i] = 0.0;\n            peakVel[i] = 0.0;\n        }\n    }\n\n    // Spectrum band aggregation, bar ballistics & peak-hold gravity (strictly dt-driven).\n    if (artMode != 2 && dt > 0.0) {\n        int nBands = int(clamp(spectrumBands + 0.5, 10.0, 64.0));\n        float binsPerBand = 64.0 / float(nBands);\n        float attSpec = min(dt * 40.0, 1.0);\n        float relSpec = min(dt * 5.5 * relScale, 1.0);\n        float pkAccel = 2.8 * relScale;\n        float holdSec = max(spectrumPeakHold, 0.0);\n        bool peaksOn = holdSec >= 0.05;\n\n        for (int i = 0; i < 64; i++) {\n            if (i >= nBands) {\n                break;\n            }\n            float fStart = float(i) * binsPerBand;\n            float fEnd = fStart + binsPerBand;\n            int b0 = int(floor(fStart));\n            float sumVal = 0.0;\n            float sumW = 0.0;\n            for (int j = 0; j < 8; j++) {\n                int b = b0 + j;\n                if (b >= 64 || float(b) >= fEnd) {\n                    break;\n                }\n                float ov = min(float(b + 1), fEnd) - max(float(b), fStart);\n                if (ov > 0.0) {\n                    sumVal += spectrum[b] * ov;\n                    sumW += ov;\n                }\n            }\n            float avg = sumW > 0.0 ? (sumVal / sumW) : 0.0;\n            float target = playing ? pow(clamp((avg / sref - 0.06) / 0.94, 0.0, 1.0), 0.85) : 0.0;\n\n            float cur = barVal[i];\n            float nextBar = target > cur ? mix(cur, target, attSpec) : mix(cur, target, relSpec);\n            if (nextBar < 0.002 && target == 0.0) {\n                nextBar = 0.0;\n            }\n            barVal[i] = nextBar;\n\n            if (!peaksOn) {\n                peakVal[i] = 0.0;\n                peakHold[i] = 0.0;\n                peakVel[i] = 0.0;\n            } else if (nextBar >= peakVal[i]) {\n                peakVal[i] = nextBar;\n                peakHold[i] = holdSec;\n                peakVel[i] = 0.0;\n            } else if (peakHold[i] > 0.0) {\n                peakHold[i] = max(0.0, peakHold[i] - dt);\n            } else {\n                float vel = peakVel[i] + pkAccel * dt;\n                float nextPk = peakVal[i] - vel * dt;\n                if (nextPk <= nextBar) {\n                    nextPk = nextBar;\n                    vel = 0.0;\n                }\n                if (nextPk < 0.002 && nextBar == 0.0) {\n                    nextPk = 0.0;\n                    vel = 0.0;\n                }\n                peakVel[i] = vel;\n                peakVal[i] = nextPk;\n            }\n        }\n    }\n}\n\nvoid onTap(Tap t) {\n    if (t.node == nodes.ratingBtn) {\n        ratingOpen = !ratingOpen;\n        linkedOpen = false;\n        linkedArtistsOpen = false;\n        skin.haptic(\"tick\");\n    } else if (t.node == nodes.linkedBtn) {\n        linkedOpen = !linkedOpen;\n        ratingOpen = false;\n        linkedArtistsOpen = false;\n        if (linkedOpen) {\n            accSimilarOpen = similarTracks.length > 0;\n            accRelatedOpen = !accSimilarOpen && relatedTracks.length > 0;\n        }\n        skin.haptic(\"tick\");\n    } else if (t.node == nodes.linkedArtistsBtn) {\n        linkedArtistsOpen = !linkedArtistsOpen;\n        ratingOpen = false;\n        linkedOpen = false;\n        skin.haptic(\"tick\");\n    } else if (t.node == nodes.toggleLinkedFilter) {\n        linkedFilterOverride = !linkedFilterOverride;\n        skin.haptic(\"tick\");\n    } else if (t.node == nodes.toggleLinkedUnrated) {\n        linkedUnratedOnly = !linkedUnratedOnly;\n        skin.haptic(\"tick\");\n    } else if (t.node == nodes.toggleArtistsAlbum) {\n        linkedArtistsAlbumMode = !linkedArtistsAlbumMode;\n        skin.haptic(\"tick\");\n    } else if (t.node == nodes.accSimilarBtn) {\n        accSimilarOpen = !accSimilarOpen;\n        skin.haptic(\"tick\");\n    } else if (t.node == nodes.accRelatedBtn) {\n        accRelatedOpen = !accRelatedOpen;\n        skin.haptic(\"tick\");\n    } else if (t.node == nodes.endTimeBtn) {\n        showRemaining = !showRemaining;\n        skin.haptic(\"tick\");\n    } else if (t.node == nodes.coverSwapBtn) {\n        coverSwapped = !coverSwapped;\n        skin.haptic(\"tick\");\n    } else if (t.node == nodes.dismissOverlay || t.node == nodes.closeRating || t.node == nodes.closeLinked || t.node == nodes.closeLinkedArtists) {\n        ratingOpen = false;\n        linkedOpen = false;\n        linkedArtistsOpen = false;\n        skin.haptic(\"tick\");\n    }\n}\n",
   "styles": {
     "sectionCap": {
       "font": "inter",
@@ -432,6 +448,26 @@
         }
       ]
     },
+    "timeCell": {
+      "type": "text",
+      "with": {
+        "val": "0",
+        "col": "=mutedCol",
+        "cellW": 10
+      },
+      "text": "$val",
+      "font": "inter",
+      "size": 14,
+      "weight": 700,
+      "lineHeight": 18,
+      "lines": 1,
+      "color": "$col",
+      "align": "center",
+      "style": {
+        "width": "$cellW",
+        "flexShrink": 0
+      }
+    },
     "ctrlKey": {
       "type": "button",
       "with": {
@@ -669,43 +705,345 @@
         }
       ]
     },
-    "linkedRow": {
-      "type": "button",
-      "action": "menu",
-      "fill": "#00000000",
-      "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
-      "hovered": {
-        "fill": "=skin.alpha(ink, 0.10)"
+    "linkedTracksGlyph": {
+      "type": "box",
+      "with": {
+        "col": "=ink"
       },
-      "transition": 0.15,
       "style": {
-        "height": 44,
-        "paddingHorizontal": 10,
-        "justifyContent": "center"
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 3
       },
       "children": [
         {
-          "type": "text",
-          "text": "{item.title}",
-          "font": "inter",
-          "size": 14,
-          "weight": 600,
-          "lineHeight": 18,
-          "lines": 1,
-          "color": "=ink",
-          "hovered": {
-            "color": "=accent"
+          "type": "path",
+          "d": "M7 14V3.5l9-2V12M7 7l9-2M4.3 16.5a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4M13.3 14.5a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4",
+          "viewBox": [18, 18],
+          "stroke": "$col",
+          "strokeWidth": 1.35,
+          "style": {
+            "width": 16,
+            "height": 16
           }
         },
         {
-          "type": "text",
-          "text": "{item.artist}",
-          "font": "inter",
-          "size": 12,
-          "weight": 400,
-          "lineHeight": 16,
-          "lines": 1,
-          "color": "=mutedCol"
+          "type": "path",
+          "d": "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
+          "viewBox": [24, 24],
+          "stroke": "$col",
+          "strokeWidth": 1.2,
+          "style": {
+            "width": 12,
+            "height": 12,
+            "marginTop": 2
+          }
+        }
+      ]
+    },
+    "linkedArtistsGlyph": {
+      "type": "box",
+      "with": {
+        "col": "=ink"
+      },
+      "style": {
+        "flexDirection": "row",
+        "alignItems": "center",
+        "gap": 3
+      },
+      "children": [
+        {
+          "type": "path",
+          "d": "M9 8.6a3.6 3.6 0 1 0 0-7.2 3.6 3.6 0 0 0 0 7.2M2 16.5c0-3.3 3.1-5.6 7-5.6s7 2.3 7 5.6",
+          "viewBox": [18, 18],
+          "stroke": "$col",
+          "strokeWidth": 1.35,
+          "style": {
+            "width": 16,
+            "height": 16
+          }
+        },
+        {
+          "type": "path",
+          "d": "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
+          "viewBox": [24, 24],
+          "stroke": "$col",
+          "strokeWidth": 1.2,
+          "style": {
+            "width": 12,
+            "height": 12,
+            "marginTop": 2
+          }
+        }
+      ]
+    },
+    "linkedRow": {
+      "type": "box",
+      "with": {
+        "thumb": "item",
+        "primary": "{item.title}",
+        "secondary": "{item.artist}",
+        "showSim": false,
+        "showRating": false,
+        "showQueueActions": true,
+        "rowAction": "play",
+        "rowWhen": "=true"
+      },
+      "style": {
+        "width": "100%"
+      },
+      "children": [
+        {
+          "type": "box",
+          "when": "$rowWhen",
+          "fill": "=item.hovered ? skin.alpha(ink, 0.09) : #00000000",
+          "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+          "transition": {
+            "fill": 0.12
+          },
+          "style": {
+            "flexDirection": "row",
+            "alignItems": "center",
+            "gap": 2,
+            "minHeight": 46,
+            "marginBottom": 4,
+            "paddingRight": 2
+          },
+          "children": [
+            {
+              "type": "button",
+              "action": "$rowAction",
+              "fill": "#00000000",
+              "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+              "style": {
+                "flex": 1,
+                "minWidth": 0,
+                "minHeight": 46,
+                "flexDirection": "row",
+                "alignItems": "center",
+                "gap": 9,
+                "paddingHorizontal": 6,
+                "paddingVertical": 5
+              },
+              "children": [
+                {
+                  "type": "box",
+                  "fill": "=artPlaceholder",
+                  "radius": 4,
+                  "style": {
+                    "width": 36,
+                    "height": 36,
+                    "flexShrink": 0
+                  },
+                  "children": [
+                    {
+                      "type": "art",
+                      "image": "$thumb",
+                      "waitFor": "$thumb",
+                      "fit": "cover",
+                      "radius": 4,
+                      "style": {
+                        "width": 36,
+                        "height": 36
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": "box",
+                  "style": {
+                    "flex": 1,
+                    "minWidth": 0,
+                    "justifyContent": "center"
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "$primary",
+                      "font": "inter",
+                      "size": 14,
+                      "weight": 600,
+                      "lineHeight": 18,
+                      "lines": 1,
+                      "color": "=item.hovered ? accent : ink"
+                    },
+                    {
+                      "type": "box",
+                      "style": {
+                        "flexDirection": "row",
+                        "alignItems": "center",
+                        "minWidth": 0
+                      },
+                      "children": [
+                        {
+                          "type": "text",
+                          "text": "$secondary",
+                          "font": "inter",
+                          "size": 12,
+                          "weight": 400,
+                          "lineHeight": 16,
+                          "lines": 1,
+                          "color": "=mutedCol",
+                          "style": {
+                            "flexShrink": 1,
+                            "minWidth": 0
+                          }
+                        },
+                        {
+                          "type": "text",
+                          "when": "=$showRating && item.rating >= 0",
+                          "text": " · {=float(item.rating) / 2.0|0.0}",
+                          "font": "inter",
+                          "size": 12,
+                          "weight": 500,
+                          "lineHeight": 16,
+                          "lines": 1,
+                          "color": "=dim",
+                          "style": {
+                            "flexShrink": 0
+                          }
+                        },
+                        {
+                          "type": "text",
+                          "when": "=$showSim && item.similarity >= 0",
+                          "text": " · {=item.similarity}%",
+                          "font": "inter",
+                          "size": 12,
+                          "weight": 500,
+                          "lineHeight": 16,
+                          "lines": 1,
+                          "color": "=dim",
+                          "style": {
+                            "flexShrink": 0
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "box",
+              "style": {
+                "flexDirection": "row",
+                "alignItems": "center",
+                "gap": 0,
+                "flexShrink": 0,
+                "marginLeft": 4
+              },
+              "children": [
+                {
+                  "type": "button",
+                  "action": "playNext",
+                  "when": "=$showQueueActions && !item.added",
+                  "fill": "#00000000",
+                  "style": {
+                    "width": 20,
+                    "height": 28,
+                    "alignItems": "center",
+                    "justifyContent": "center",
+                    "flexShrink": 0
+                  },
+                  "children": [
+                    {
+                      "type": "path",
+                      "d": "M3.5 4l6 4.25L3.5 12.5V4zM12.5 8.25h8M3.5 17h17",
+                      "viewBox": [24, 24],
+                      "stroke": "=mutedCol",
+                      "strokeWidth": 1.6,
+                      "hovered": {
+                        "stroke": "=accent"
+                      },
+                      "style": {
+                        "width": 14,
+                        "height": 14
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": "button",
+                  "action": "addToQueue",
+                  "when": "=$showQueueActions && !item.added",
+                  "fill": "#00000000",
+                  "style": {
+                    "width": 20,
+                    "height": 28,
+                    "alignItems": "center",
+                    "justifyContent": "center",
+                    "flexShrink": 0
+                  },
+                  "children": [
+                    {
+                      "type": "path",
+                      "d": "M12 5v14M5 12h14",
+                      "viewBox": [24, 24],
+                      "stroke": "=mutedCol",
+                      "strokeWidth": 2,
+                      "hovered": {
+                        "stroke": "=accent"
+                      },
+                      "style": {
+                        "width": 14,
+                        "height": 14
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": "box",
+                  "when": "=$showQueueActions && item.added",
+                  "style": {
+                    "width": 20,
+                    "height": 28,
+                    "alignItems": "center",
+                    "justifyContent": "center",
+                    "flexShrink": 0
+                  },
+                  "children": [
+                    {
+                      "type": "path",
+                      "d": "M5 13l4 4L19 7",
+                      "viewBox": [24, 24],
+                      "stroke": "=accent",
+                      "strokeWidth": 2.2,
+                      "style": {
+                        "width": 14,
+                        "height": 14
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": "button",
+                  "action": "menu",
+                  "fill": "#00000000",
+                  "style": {
+                    "width": 20,
+                    "height": 28,
+                    "alignItems": "center",
+                    "justifyContent": "center",
+                    "flexShrink": 0
+                  },
+                  "children": [
+                    {
+                      "type": "icon",
+                      "icon": "more",
+                      "color": "=dim",
+                      "hovered": {
+                        "color": "=accent"
+                      },
+                      "style": {
+                        "width": 16,
+                        "height": 16
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
         }
       ]
     },
@@ -838,14 +1176,36 @@
               },
               "children": [
                 {
-                  "type": "icon",
-                  "icon": "button-dj",
+                  "type": "box",
                   "when": "=item.byDj",
-                  "color": "=ink",
                   "style": {
-                    "width": 12,
-                    "height": 12
-                  }
+                    "flexDirection": "row",
+                    "alignItems": "center",
+                    "gap": 3,
+                    "flexShrink": 0
+                  },
+                  "children": [
+                    {
+                      "type": "icon",
+                      "icon": "button-dj",
+                      "color": "=ink",
+                      "style": {
+                        "width": 11,
+                        "height": 11
+                      }
+                    },
+                    {
+                      "type": "text",
+                      "text": "{=djLabel(item.dj)}",
+                      "when": "=djLabel(item.dj).length > 0",
+                      "font": "inter",
+                      "size": 10.5,
+                      "weight": 600,
+                      "lineHeight": 13,
+                      "lines": 1,
+                      "color": "=mutedCol"
+                    }
+                  ]
                 },
                 {
                   "type": "box",
@@ -872,6 +1232,17 @@
                       "transition": {
                         "color": 0.18
                       }
+                    },
+                    {
+                      "type": "text",
+                      "text": "—",
+                      "when": "=item.rating < 0",
+                      "font": "inter",
+                      "size": 11,
+                      "weight": 400,
+                      "lineHeight": 14,
+                      "lines": 1,
+                      "color": "=dim"
                     },
                     {
                       "type": "text",
@@ -1675,6 +2046,39 @@
                             "children": [
                               {
                                 "type": "box",
+                                "when": "=byDj",
+                                "style": {
+                                  "flexDirection": "row",
+                                  "alignItems": "center",
+                                  "gap": 5
+                                },
+                                "children": [
+                                  {
+                                    "type": "icon",
+                                    "icon": "button-dj",
+                                    "color": "=mutedCol",
+                                    "translateY": -0.5,
+                                    "style": {
+                                      "width": 13,
+                                      "height": 13
+                                    }
+                                  },
+                                  {
+                                    "type": "text",
+                                    "text": "{=djName}",
+                                    "when": "=djName.length > 0",
+                                    "font": "inter",
+                                    "size": 13,
+                                    "weight": 500,
+                                    "lineHeight": 16,
+                                    "lines": 1,
+                                    "color": "=mutedCol",
+                                    "translateY": -1
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "box",
                                 "style": {
                                   "flexDirection": "row",
                                   "alignItems": "center",
@@ -1833,19 +2237,25 @@
                     },
                     "children": [
                       {
-                        "type": "text",
-                        "text": "{time}",
-                        "font": "inter",
-                        "size": 14,
-                        "weight": 700,
-                        "lineHeight": 18,
-                        "lines": 1,
-                        "color": "=mutedCol",
-                        "align": "right",
+                        "type": "box",
                         "style": {
+                          "flexDirection": "row",
+                          "alignItems": "center",
+                          "justifyContent": "flex-end",
                           "minWidth": 46,
                           "flexShrink": 0
-                        }
+                        },
+                        "children": [
+                          { "use": "timeCell", "when": "=tHours >= 100", "with": { "val": "{=tH100}", "col": "=mutedCol", "cellW": 10 } },
+                          { "use": "timeCell", "when": "=tHours >= 10", "with": { "val": "{=tH10}", "col": "=mutedCol", "cellW": 10 } },
+                          { "use": "timeCell", "when": "=tHours >= 1", "with": { "val": "{=tH1}", "col": "=mutedCol", "cellW": 10 } },
+                          { "use": "timeCell", "when": "=tHours >= 1", "with": { "val": ":", "col": "=mutedCol", "cellW": 7 } },
+                          { "use": "timeCell", "when": "=tHours >= 1 || tM10 > 0", "with": { "val": "{=tM10}", "col": "=mutedCol", "cellW": 10 } },
+                          { "use": "timeCell", "with": { "val": "{=tM1}", "col": "=mutedCol", "cellW": 10 } },
+                          { "use": "timeCell", "with": { "val": ":", "col": "=mutedCol", "cellW": 7 } },
+                          { "use": "timeCell", "with": { "val": "{=tS10}", "col": "=mutedCol", "cellW": 10 } },
+                          { "use": "timeCell", "with": { "val": "{=tS1}", "col": "=mutedCol", "cellW": 10 } }
+                        ]
                       },
                       {
                         "type": "box",
@@ -1892,8 +2302,9 @@
                         ]
                       },
                       {
-                        "type": "button",
-                        "action": "endFormat",
+                        "type": "box",
+                        "as": "endTimeBtn",
+                        "role": "button",
                         "label": "Toggle duration or remaining time",
                         "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.06)",
                         "stroke": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.22)",
@@ -1906,8 +2317,8 @@
                         "transition": 0.15,
                         "style": {
                           "height": 28,
-                          "minWidth": 54,
-                          "paddingHorizontal": 8,
+                          "minWidth": 58,
+                          "paddingHorizontal": 10,
                           "alignItems": "center",
                           "justifyContent": "center",
                           "flexShrink": 0
@@ -1915,26 +2326,32 @@
                         "children": [
                           {
                             "use": "outsetBevel",
-                            "when": "=surfaceStyle == 1"
+                            "when": "=surfaceStyle == 1",
+                            "with": {
+                              "down": "=nodes.endTimeBtn.held"
+                            }
                           },
                           {
-                            "type": "text",
-                            "text": "{end}",
-                            "font": "inter",
-                            "size": 14,
-                            "weight": 700,
-                            "lineHeight": 18,
-                            "lines": 1,
-                            "translateX": "=(surfaceStyle == 1 && pressed) ? 1.0 : 0.0",
-                            "translateY": "=(surfaceStyle == 1 && pressed) ? 1.0 : 0.0",
-                            "color": "=mutedCol",
-                            "hovered": {
-                              "color": "=ink"
+                            "type": "box",
+                            "translateX": "=(surfaceStyle == 1 && nodes.endTimeBtn.held) ? 1.0 : 0.0",
+                            "translateY": "=(surfaceStyle == 1 && nodes.endTimeBtn.held) ? 1.0 : 0.0",
+                            "style": {
+                              "flexDirection": "row",
+                              "alignItems": "center",
+                              "justifyContent": "center"
                             },
-                            "transition": {
-                              "color": 0.2
-                            },
-                            "align": "center"
+                            "children": [
+                              { "use": "timeCell", "when": "=eNeg", "with": { "val": "-", "col": "=mutedCol", "cellW": 9 } },
+                              { "use": "timeCell", "when": "=eHours >= 100", "with": { "val": "{=eH100}", "col": "=mutedCol", "cellW": 10 } },
+                              { "use": "timeCell", "when": "=eHours >= 10", "with": { "val": "{=eH10}", "col": "=mutedCol", "cellW": 10 } },
+                              { "use": "timeCell", "when": "=eHours >= 1", "with": { "val": "{=eH1}", "col": "=mutedCol", "cellW": 10 } },
+                              { "use": "timeCell", "when": "=eHours >= 1", "with": { "val": ":", "col": "=mutedCol", "cellW": 7 } },
+                              { "use": "timeCell", "when": "=eHours >= 1 || eM10 > 0", "with": { "val": "{=eM10}", "col": "=mutedCol", "cellW": 10 } },
+                              { "use": "timeCell", "with": { "val": "{=eM1}", "col": "=mutedCol", "cellW": 10 } },
+                              { "use": "timeCell", "with": { "val": ":", "col": "=mutedCol", "cellW": 7 } },
+                              { "use": "timeCell", "with": { "val": "{=eS10}", "col": "=mutedCol", "cellW": 10 } },
+                              { "use": "timeCell", "with": { "val": "{=eS1}", "col": "=mutedCol", "cellW": 10 } }
+                            ]
                           }
                         ]
                       }
@@ -2262,7 +2679,7 @@
                         "type": "box",
                         "as": "linkedBtn",
                         "role": "button",
-                        "label": "Linked tracks",
+                        "label": "Linked Tracks",
                         "when": "=(relatedTracks.length + similarTracks.length) > 0",
                         "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.06)",
                         "stroke": "=surfaceStyle == 1 ? #00000000 : (linkedOpen ? accent : skin.alpha(ink, 0.22))",
@@ -2274,7 +2691,7 @@
                         },
                         "transition": 0.15,
                         "style": {
-                          "width": 40,
+                          "width": 48,
                           "height": 34,
                           "alignItems": "center",
                           "justifyContent": "center"
@@ -2288,16 +2705,11 @@
                             }
                           },
                           {
-                            "type": "path",
-                            "d": "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
-                            "viewBox": [24, 24],
-                            "stroke": "=linkedOpen ? accent : ink",
-                            "strokeWidth": 1.9,
+                            "use": "linkedTracksGlyph",
                             "translateX": "=(surfaceStyle == 1 && (linkedOpen || nodes.linkedBtn.held)) ? 1.0 : 0.0",
                             "translateY": "=(surfaceStyle == 1 && (linkedOpen || nodes.linkedBtn.held)) ? 1.0 : 0.0",
-                            "style": {
-                              "width": 17,
-                              "height": 17
+                            "with": {
+                              "col": "=linkedOpen ? accent : ink"
                             }
                           }
                         ]
@@ -2311,7 +2723,7 @@
                         "strokeWidth": 1,
                         "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
                         "style": {
-                          "width": 40,
+                          "width": 48,
                           "height": 34,
                           "alignItems": "center",
                           "justifyContent": "center"
@@ -2325,14 +2737,78 @@
                             }
                           },
                           {
-                            "type": "path",
-                            "d": "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
-                            "viewBox": [24, 24],
-                            "stroke": "=ink",
-                            "strokeWidth": 1.9,
-                            "style": {
-                              "width": 17,
-                              "height": 17
+                            "use": "linkedTracksGlyph",
+                            "with": {
+                              "col": "=ink"
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "type": "box",
+                        "as": "linkedArtistsBtn",
+                        "role": "button",
+                        "label": "Linked Artists",
+                        "when": "=relatedTracks.length > 0",
+                        "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.06)",
+                        "stroke": "=surfaceStyle == 1 ? #00000000 : (linkedArtistsOpen ? accent : skin.alpha(ink, 0.22))",
+                        "strokeWidth": 1,
+                        "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+                        "hovered": {
+                          "stroke": "=surfaceStyle == 1 ? #00000000 : accent",
+                          "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(accent, 0.16)"
+                        },
+                        "transition": 0.15,
+                        "style": {
+                          "width": 48,
+                          "height": 34,
+                          "alignItems": "center",
+                          "justifyContent": "center"
+                        },
+                        "children": [
+                          {
+                            "use": "outsetBevel",
+                            "when": "=surfaceStyle == 1",
+                            "with": {
+                              "down": "=linkedArtistsOpen || nodes.linkedArtistsBtn.held"
+                            }
+                          },
+                          {
+                            "use": "linkedArtistsGlyph",
+                            "translateX": "=(surfaceStyle == 1 && (linkedArtistsOpen || nodes.linkedArtistsBtn.held)) ? 1.0 : 0.0",
+                            "translateY": "=(surfaceStyle == 1 && (linkedArtistsOpen || nodes.linkedArtistsBtn.held)) ? 1.0 : 0.0",
+                            "with": {
+                              "col": "=linkedArtistsOpen ? accent : ink"
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "type": "box",
+                        "when": "=relatedTracks.length == 0",
+                        "opacity": 0.28,
+                        "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.06)",
+                        "stroke": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.22)",
+                        "strokeWidth": 1,
+                        "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+                        "style": {
+                          "width": 48,
+                          "height": 34,
+                          "alignItems": "center",
+                          "justifyContent": "center"
+                        },
+                        "children": [
+                          {
+                            "use": "outsetBevelStatic",
+                            "when": "=surfaceStyle == 1",
+                            "with": {
+                              "face": "=bevelFace"
+                            }
+                          },
+                          {
+                            "use": "linkedArtistsGlyph",
+                            "with": {
+                              "col": "=ink"
                             }
                           }
                         ]
@@ -2359,7 +2835,7 @@
         "as": "dismissOverlay",
         "role": "button",
         "label": "Close panel",
-        "when": "=ratingOpen || linkedOpen",
+        "when": "=ratingOpen || linkedOpen || linkedArtistsOpen",
         "animate": true,
         "fill": "=scrim",
         "style": {
@@ -2416,9 +2892,28 @@
                 },
                 "children": [
                   {
-                    "type": "text",
-                    "text": "RATING",
-                    "style": "sectionCap"
+                    "type": "box",
+                    "style": {
+                      "flexDirection": "row",
+                      "alignItems": "center",
+                      "gap": 7
+                    },
+                    "children": [
+                      {
+                        "type": "icon",
+                        "icon": "star-full",
+                        "color": "=accent",
+                        "style": {
+                          "width": 14,
+                          "height": 14
+                        }
+                      },
+                      {
+                        "type": "text",
+                        "text": "RATING",
+                        "style": "sectionCap"
+                      }
+                    ]
                   },
                   {
                     "type": "box",
@@ -2613,28 +3108,32 @@
           "bottom": 0,
           "alignItems": "center",
           "justifyContent": "center",
-          "padding": 24
+          "paddingHorizontal": 24,
+          "paddingTop": 38,
+          "paddingBottom": 20
         },
         "children": [
           {
             "type": "box",
-            "fill": "=surfaceStyle == 1 ? #00000000 : surface",
+            "fill": "=surfaceStyle == 1 ? #00000000 : bgTop",
+            "stroke": "=surfaceStyle == 1 ? #00000000 : rule",
+            "strokeWidth": 1,
             "radius": "=surfaceStyle == 1 ? 0.0 : 10.0",
-            "shadow": "=surfaceStyle == 1 ? #00000000 : #99000000",
-            "shadowBlur": 20,
-            "shadowY": 8,
             "style": {
-              "padding": 16,
-              "gap": 10,
-              "width": "88%",
-              "maxWidth": 420
+              "width": "94%",
+              "maxWidth": 820,
+              "height": "90%",
+              "maxHeight": 620,
+              "paddingHorizontal": 14,
+              "paddingVertical": 12,
+              "gap": 10
             },
             "children": [
               {
                 "use": "outsetBevelStatic",
                 "when": "=surfaceStyle == 1",
                 "with": {
-                  "face": "=surface"
+                  "face": "=bgTop"
                 }
               },
               {
@@ -2643,19 +3142,708 @@
                   "flexDirection": "row",
                   "alignItems": "center",
                   "justifyContent": "space-between",
-                  "gap": 12
+                  "gap": 10
+                },
+                "children": [
+                  {
+                    "type": "box",
+                    "style": {
+                      "flexDirection": "row",
+                      "alignItems": "center",
+                      "gap": 7
+                    },
+                    "children": [
+                      {
+                        "use": "linkedTracksGlyph",
+                        "with": {
+                          "col": "=mutedCol"
+                        }
+                      },
+                      {
+                        "type": "text",
+                        "text": "LINKED TRACKS",
+                        "style": "sectionCap",
+                        "color": "=ink"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "box",
+                    "style": {
+                      "flexDirection": "row",
+                      "alignItems": "center",
+                      "gap": 8
+                    },
+                    "children": [
+                      {
+                        "type": "box",
+                        "as": "toggleLinkedUnrated",
+                        "role": "button",
+                        "label": "Show unrated tracks only",
+                        "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+                        "fill": "=surfaceStyle == 1 ? #00000000 : (linkedUnratedOnly ? skin.alpha(accent, 0.16) : skin.alpha(ink, 0.06))",
+                        "stroke": "=surfaceStyle == 1 ? #00000000 : (linkedUnratedOnly ? accent : skin.alpha(ink, 0.22))",
+                        "strokeWidth": 1,
+                        "hovered": {
+                          "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(accent, 0.24)",
+                          "stroke": "=surfaceStyle == 1 ? #00000000 : accent"
+                        },
+                        "transition": 0.15,
+                        "style": {
+                          "height": 28,
+                          "paddingHorizontal": 8,
+                          "flexDirection": "row",
+                          "alignItems": "center",
+                          "gap": 5,
+                          "flexShrink": 0
+                        },
+                        "children": [
+                          {
+                            "use": "outsetBevel",
+                            "when": "=surfaceStyle == 1",
+                            "with": {
+                              "down": "=linkedUnratedOnly || nodes.toggleLinkedUnrated.held"
+                            }
+                          },
+                          {
+                            "type": "path",
+                            "d": "M12 2.8l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17l-5.6 3 1.1-6.2-4.5-4.4 6.2-.9L12 2.8z",
+                            "viewBox": [24, 24],
+                            "stroke": "=linkedUnratedOnly ? ledOn : mutedCol",
+                            "strokeWidth": 1.8,
+                            "translateX": "=(surfaceStyle == 1 && (linkedUnratedOnly || nodes.toggleLinkedUnrated.held)) ? 1.0 : 0.0",
+                            "translateY": "=(surfaceStyle == 1 && (linkedUnratedOnly || nodes.toggleLinkedUnrated.held)) ? 1.0 : 0.0",
+                            "style": {
+                              "width": 12,
+                              "height": 12
+                            }
+                          },
+                          {
+                            "type": "text",
+                            "text": "Unrated",
+                            "font": "inter",
+                            "size": 12,
+                            "weight": 600,
+                            "lineHeight": 16,
+                            "lines": 1,
+                            "color": "=linkedUnratedOnly ? ink : mutedCol",
+                            "translateX": "=(surfaceStyle == 1 && (linkedUnratedOnly || nodes.toggleLinkedUnrated.held)) ? 1.0 : 0.0",
+                            "translateY": "=(surfaceStyle == 1 && (linkedUnratedOnly || nodes.toggleLinkedUnrated.held)) ? 1.0 : 0.0"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "box",
+                        "as": "toggleLinkedFilter",
+                        "role": "button",
+                        "label": "Toggle duplicate and filler filtering",
+                        "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+                        "fill": "=surfaceStyle == 1 ? #00000000 : (linkedFilterOn ? skin.alpha(accent, 0.16) : skin.alpha(ink, 0.06))",
+                        "stroke": "=surfaceStyle == 1 ? #00000000 : (linkedFilterOn ? accent : skin.alpha(ink, 0.22))",
+                        "strokeWidth": 1,
+                        "hovered": {
+                          "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(accent, 0.24)",
+                          "stroke": "=surfaceStyle == 1 ? #00000000 : accent"
+                        },
+                        "transition": 0.15,
+                        "style": {
+                          "height": 28,
+                          "paddingHorizontal": 8,
+                          "flexDirection": "row",
+                          "alignItems": "center",
+                          "gap": 5,
+                          "flexShrink": 0
+                        },
+                        "children": [
+                          {
+                            "use": "outsetBevel",
+                            "when": "=surfaceStyle == 1",
+                            "with": {
+                              "down": "=linkedFilterOn || nodes.toggleLinkedFilter.held"
+                            }
+                          },
+                          {
+                            "type": "path",
+                            "d": "M3 5h18l-7 8v6l-4-2v-4L3 5z",
+                            "viewBox": [24, 24],
+                            "stroke": "=linkedFilterOn ? ledOn : mutedCol",
+                            "strokeWidth": 1.8,
+                            "translateX": "=(surfaceStyle == 1 && (linkedFilterOn || nodes.toggleLinkedFilter.held)) ? 1.0 : 0.0",
+                            "translateY": "=(surfaceStyle == 1 && (linkedFilterOn || nodes.toggleLinkedFilter.held)) ? 1.0 : 0.0",
+                            "style": {
+                              "width": 12,
+                              "height": 12
+                            }
+                          },
+                          {
+                            "type": "text",
+                            "text": "Filter",
+                            "font": "inter",
+                            "size": 12,
+                            "weight": 600,
+                            "lineHeight": 16,
+                            "lines": 1,
+                            "color": "=linkedFilterOn ? ink : mutedCol",
+                            "translateX": "=(surfaceStyle == 1 && (linkedFilterOn || nodes.toggleLinkedFilter.held)) ? 1.0 : 0.0",
+                            "translateY": "=(surfaceStyle == 1 && (linkedFilterOn || nodes.toggleLinkedFilter.held)) ? 1.0 : 0.0"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "box",
+                        "as": "closeLinked",
+                        "role": "button",
+                        "label": "Close linked tracks",
+                        "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+                        "fill": "#00000000",
+                        "hovered": {
+                          "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.12)"
+                        },
+                        "style": {
+                          "width": 28,
+                          "height": 28,
+                          "alignItems": "center",
+                          "justifyContent": "center"
+                        },
+                        "children": [
+                          {
+                            "use": "outsetBevel",
+                            "when": "=surfaceStyle == 1",
+                            "with": {
+                              "down": "=nodes.closeLinked.held"
+                            }
+                          },
+                          {
+                            "type": "path",
+                            "d": "M6 6l12 12M18 6L6 18",
+                            "viewBox": [24, 24],
+                            "stroke": "=mutedCol",
+                            "strokeWidth": 2,
+                            "translateX": "=(surfaceStyle == 1 && nodes.closeLinked.held) ? 1.0 : 0.0",
+                            "translateY": "=(surfaceStyle == 1 && nodes.closeLinked.held) ? 1.0 : 0.0",
+                            "style": {
+                              "width": 14,
+                              "height": 14
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "box",
+                "fill": "=rule",
+                "style": {
+                  "width": "100%",
+                  "height": 1,
+                  "flexShrink": 0
+                }
+              },
+              {
+                "type": "box",
+                "when": "=(similarTracks.length + relatedTracks.length) == 0",
+                "style": {
+                  "flex": 1,
+                  "alignItems": "center",
+                  "justifyContent": "center"
                 },
                 "children": [
                   {
                     "type": "text",
-                    "text": "LINKED",
-                    "style": "sectionCap"
+                    "text": "No suggestions available",
+                    "font": "inter",
+                    "size": 14,
+                    "weight": 500,
+                    "lineHeight": 20,
+                    "color": "=dim"
+                  }
+                ]
+              },
+              {
+                "type": "box",
+                "when": "=width >= 640 && (similarTracks.length + relatedTracks.length) > 0",
+                "style": {
+                  "flex": 1,
+                  "minHeight": 0,
+                  "gap": 6
+                },
+                "children": [
+                  {
+                    "type": "box",
+                    "style": {
+                      "flexDirection": "row",
+                      "gap": 12,
+                      "paddingHorizontal": 2
+                    },
+                    "children": [
+                      {
+                        "type": "box",
+                        "when": "=similarTracks.length > 0",
+                        "style": {
+                          "flex": 1,
+                          "minWidth": 0,
+                          "flexDirection": "row",
+                          "alignItems": "center",
+                          "paddingLeft": 6
+                        },
+                        "children": [
+                          {
+                            "type": "text",
+                            "text": "SIMILAR",
+                            "style": "sectionCap",
+                            "color": "=dim"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "box",
+                        "when": "=similarTracks.length > 0 && relatedTracks.length > 0",
+                        "style": {
+                          "width": 1,
+                          "flexShrink": 0
+                        }
+                      },
+                      {
+                        "type": "box",
+                        "when": "=relatedTracks.length > 0",
+                        "style": {
+                          "flex": 1,
+                          "minWidth": 0,
+                          "flexDirection": "row",
+                          "alignItems": "center",
+                          "paddingLeft": 6
+                        },
+                        "children": [
+                          {
+                            "type": "text",
+                            "text": "RELATED",
+                            "style": "sectionCap",
+                            "color": "=dim"
+                          }
+                        ]
+                      }
+                    ]
                   },
                   {
                     "type": "box",
-                    "as": "closeLinked",
+                    "scrolls": true,
+                    "clip": true,
+                    "style": {
+                      "flex": 1,
+                      "minHeight": 0
+                    },
+                    "children": [
+                      {
+                        "type": "box",
+                        "style": {
+                          "flexDirection": "row",
+                          "alignItems": "flex-start",
+                          "gap": 12
+                        },
+                        "children": [
+                          {
+                            "type": "box",
+                            "when": "=similarTracks.length > 0",
+                            "style": {
+                              "flex": 1,
+                              "minWidth": 0
+                            },
+                            "children": [
+                              {
+                                "type": "repeat",
+                                "of": "similarTracks",
+                                "item": {
+                                  "use": "linkedRow",
+                                  "with": {
+                                    "thumb": "item",
+                                    "primary": "{item.title}",
+                                    "secondary": "{item.artist}",
+                                    "showSim": true,
+                                    "showRating": true,
+                                    "rowWhen": "=showSimilarItem(item.title, item.artist, track.title, track.artist, item.sameArtist, linkedFilterOn, hideSameArtistSimilar > 0.5) && (!linkedUnratedOnly || item.rating < 0)"
+                                  }
+                                }
+                              }
+                            ]
+                          },
+                          {
+                            "type": "box",
+                            "when": "=similarTracks.length > 0 && relatedTracks.length > 0",
+                            "fill": "=rule",
+                            "style": {
+                              "width": 1,
+                              "alignSelf": "stretch",
+                              "flexShrink": 0
+                            }
+                          },
+                          {
+                            "type": "box",
+                            "when": "=relatedTracks.length > 0",
+                            "style": {
+                              "flex": 1,
+                              "minWidth": 0
+                            },
+                            "children": [
+                              {
+                                "type": "repeat",
+                                "of": "relatedTracks",
+                                "item": {
+                                  "use": "linkedRow",
+                                  "with": {
+                                    "thumb": "item",
+                                    "primary": "{item.title}",
+                                    "secondary": "{item.artist}",
+                                    "showSim": false,
+                                    "showRating": true,
+                                    "rowAction": "play",
+                                    "rowWhen": "=showOtherItem(item.title, item.artist, track.artist, item.sameArtist, linkedFilterOn) && (!linkedUnratedOnly || item.rating < 0)"
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "box",
+                "when": "=width < 640 && (similarTracks.length + relatedTracks.length) > 0",
+                "scrolls": true,
+                "clip": true,
+                "style": {
+                  "flex": 1,
+                  "minHeight": 0
+                },
+                "children": [
+                  {
+                    "type": "box",
+                    "when": "=similarTracks.length > 0",
+                    "style": {
+                      "marginBottom": 6
+                    },
+                    "children": [
+                      {
+                        "type": "box",
+                        "as": "accSimilarBtn",
+                        "role": "button",
+                        "label": "Toggle Similar section",
+                        "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+                        "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.05)",
+                        "hovered": {
+                          "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.11)"
+                        },
+                        "style": {
+                          "height": 34,
+                          "paddingHorizontal": 10,
+                          "marginBottom": 4,
+                          "flexDirection": "row",
+                          "alignItems": "center",
+                          "gap": 8
+                        },
+                        "children": [
+                          {
+                            "use": "outsetBevel",
+                            "when": "=surfaceStyle == 1",
+                            "with": {
+                              "down": "=nodes.accSimilarBtn.held"
+                            }
+                          },
+                          {
+                            "type": "path",
+                            "when": "=accSimilarOpen",
+                            "d": "M6 9l6 6 6-6",
+                            "viewBox": [24, 24],
+                            "stroke": "=mutedCol",
+                            "strokeWidth": 2.2,
+                            "style": {
+                              "width": 12,
+                              "height": 12
+                            }
+                          },
+                          {
+                            "type": "path",
+                            "when": "=!accSimilarOpen",
+                            "d": "M9 6l6 6-6 6",
+                            "viewBox": [24, 24],
+                            "stroke": "=mutedCol",
+                            "strokeWidth": 2.2,
+                            "style": {
+                              "width": 12,
+                              "height": 12
+                            }
+                          },
+                          {
+                            "type": "text",
+                            "text": "SIMILAR",
+                            "style": "sectionCap",
+                            "color": "=ink"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "box",
+                        "when": "=accSimilarOpen",
+                        "children": [
+                          {
+                            "type": "repeat",
+                            "of": "similarTracks",
+                            "item": {
+                              "use": "linkedRow",
+                              "with": {
+                                "thumb": "item",
+                                "primary": "{item.title}",
+                                "secondary": "{item.artist}",
+                                "showSim": true,
+                                "showRating": true,
+                                "rowWhen": "=showSimilarItem(item.title, item.artist, track.title, track.artist, item.sameArtist, linkedFilterOn, hideSameArtistSimilar > 0.5) && (!linkedUnratedOnly || item.rating < 0)"
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "type": "box",
+                    "when": "=relatedTracks.length > 0",
+                    "style": {
+                      "marginBottom": 6
+                    },
+                    "children": [
+                      {
+                        "type": "box",
+                        "as": "accRelatedBtn",
+                        "role": "button",
+                        "label": "Toggle Related section",
+                        "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+                        "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.05)",
+                        "hovered": {
+                          "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(ink, 0.11)"
+                        },
+                        "style": {
+                          "height": 34,
+                          "paddingHorizontal": 10,
+                          "marginBottom": 4,
+                          "flexDirection": "row",
+                          "alignItems": "center",
+                          "gap": 8
+                        },
+                        "children": [
+                          {
+                            "use": "outsetBevel",
+                            "when": "=surfaceStyle == 1",
+                            "with": {
+                              "down": "=nodes.accRelatedBtn.held"
+                            }
+                          },
+                          {
+                            "type": "path",
+                            "when": "=accRelatedOpen",
+                            "d": "M6 9l6 6 6-6",
+                            "viewBox": [24, 24],
+                            "stroke": "=mutedCol",
+                            "strokeWidth": 2.2,
+                            "style": {
+                              "width": 12,
+                              "height": 12
+                            }
+                          },
+                          {
+                            "type": "path",
+                            "when": "=!accRelatedOpen",
+                            "d": "M9 6l6 6-6 6",
+                            "viewBox": [24, 24],
+                            "stroke": "=mutedCol",
+                            "strokeWidth": 2.2,
+                            "style": {
+                              "width": 12,
+                              "height": 12
+                            }
+                          },
+                          {
+                            "type": "text",
+                            "text": "RELATED",
+                            "style": "sectionCap",
+                            "color": "=ink"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "box",
+                        "when": "=accRelatedOpen",
+                        "children": [
+                          {
+                            "type": "repeat",
+                            "of": "relatedTracks",
+                            "item": {
+                              "use": "linkedRow",
+                              "with": {
+                                "thumb": "item",
+                                "primary": "{item.title}",
+                                "secondary": "{item.artist}",
+                                "showSim": false,
+                                "showRating": true,
+                                "rowAction": "play",
+                                "rowWhen": "=showOtherItem(item.title, item.artist, track.artist, item.sameArtist, linkedFilterOn) && (!linkedUnratedOnly || item.rating < 0)"
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "type": "box",
+        "when": "=linkedArtistsOpen",
+        "animate": true,
+        "style": {
+          "position": "absolute",
+          "left": 0,
+          "right": 0,
+          "top": 0,
+          "bottom": 0,
+          "alignItems": "center",
+          "justifyContent": "center",
+          "paddingHorizontal": 24,
+          "paddingTop": 38,
+          "paddingBottom": 20
+        },
+        "children": [
+          {
+            "type": "box",
+            "fill": "=surfaceStyle == 1 ? #00000000 : bgTop",
+            "stroke": "=surfaceStyle == 1 ? #00000000 : rule",
+            "strokeWidth": 1,
+            "radius": "=surfaceStyle == 1 ? 0.0 : 10.0",
+            "style": {
+              "width": "86%",
+              "maxWidth": 420,
+              "height": "86%",
+              "maxHeight": 580,
+              "paddingHorizontal": 14,
+              "paddingVertical": 12,
+              "gap": 10
+            },
+            "children": [
+              {
+                "use": "outsetBevelStatic",
+                "when": "=surfaceStyle == 1",
+                "with": {
+                  "face": "=bgTop"
+                }
+              },
+              {
+                "type": "box",
+                "style": {
+                  "flexDirection": "row",
+                  "alignItems": "center",
+                  "justifyContent": "space-between",
+                  "gap": 10
+                },
+                "children": [
+                  {
+                    "type": "box",
+                    "style": {
+                      "flexDirection": "row",
+                      "alignItems": "center",
+                      "gap": 7
+                    },
+                    "children": [
+                      {
+                        "use": "linkedArtistsGlyph",
+                        "with": {
+                          "col": "=mutedCol"
+                        }
+                      },
+                      {
+                        "type": "text",
+                        "text": "LINKED ARTISTS",
+                        "style": "sectionCap",
+                        "color": "=ink"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "box",
+                    "style": {
+                      "flexDirection": "row",
+                      "alignItems": "center",
+                      "gap": 8
+                    },
+                    "children": [
+                      {
+                        "type": "box",
+                        "as": "toggleArtistsAlbum",
+                        "role": "button",
+                        "label": "Toggle album names instead of sample track",
+                        "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
+                        "fill": "=surfaceStyle == 1 ? #00000000 : (linkedArtistsAlbumMode ? skin.alpha(accent, 0.16) : skin.alpha(ink, 0.06))",
+                        "stroke": "=surfaceStyle == 1 ? #00000000 : (linkedArtistsAlbumMode ? accent : skin.alpha(ink, 0.22))",
+                        "strokeWidth": 1,
+                        "hovered": {
+                          "fill": "=surfaceStyle == 1 ? #00000000 : skin.alpha(accent, 0.24)",
+                          "stroke": "=surfaceStyle == 1 ? #00000000 : accent"
+                        },
+                        "transition": 0.15,
+                        "style": {
+                          "height": 28,
+                          "paddingHorizontal": 8,
+                          "flexDirection": "row",
+                          "alignItems": "center",
+                          "gap": 5,
+                          "flexShrink": 0
+                        },
+                        "children": [
+                          {
+                            "use": "outsetBevel",
+                            "when": "=surfaceStyle == 1",
+                            "with": {
+                              "down": "=linkedArtistsAlbumMode || nodes.toggleArtistsAlbum.held"
+                            }
+                          },
+                          {
+                            "type": "path",
+                            "d": "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18M12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6",
+                            "viewBox": [24, 24],
+                            "stroke": "=linkedArtistsAlbumMode ? ledOn : mutedCol",
+                            "strokeWidth": 1.8,
+                            "translateX": "=(surfaceStyle == 1 && (linkedArtistsAlbumMode || nodes.toggleArtistsAlbum.held)) ? 1.0 : 0.0",
+                            "translateY": "=(surfaceStyle == 1 && (linkedArtistsAlbumMode || nodes.toggleArtistsAlbum.held)) ? 1.0 : 0.0",
+                            "style": {
+                              "width": 12,
+                              "height": 12
+                            }
+                          },
+                          {
+                            "type": "text",
+                            "text": "Album",
+                            "font": "inter",
+                            "size": 12,
+                            "weight": 600,
+                            "lineHeight": 16,
+                            "lines": 1,
+                            "color": "=linkedArtistsAlbumMode ? ink : mutedCol",
+                            "translateX": "=(surfaceStyle == 1 && (linkedArtistsAlbumMode || nodes.toggleArtistsAlbum.held)) ? 1.0 : 0.0",
+                            "translateY": "=(surfaceStyle == 1 && (linkedArtistsAlbumMode || nodes.toggleArtistsAlbum.held)) ? 1.0 : 0.0"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "box",
+                        "as": "closeLinkedArtists",
                     "role": "button",
-                    "label": "Close linked tracks",
+                    "label": "Close linked artists",
                     "radius": "=surfaceStyle == 1 ? 0.0 : 6.0",
                     "fill": "#00000000",
                     "hovered": {
@@ -2672,7 +3860,7 @@
                         "use": "outsetBevel",
                         "when": "=surfaceStyle == 1",
                         "with": {
-                          "down": "=nodes.closeLinked.held"
+                          "down": "=nodes.closeLinkedArtists.held"
                         }
                       },
                       {
@@ -2681,12 +3869,14 @@
                         "viewBox": [24, 24],
                         "stroke": "=mutedCol",
                         "strokeWidth": 2,
-                        "translateX": "=(surfaceStyle == 1 && nodes.closeLinked.held) ? 1.0 : 0.0",
-                        "translateY": "=(surfaceStyle == 1 && nodes.closeLinked.held) ? 1.0 : 0.0",
+                        "translateX": "=(surfaceStyle == 1 && nodes.closeLinkedArtists.held) ? 1.0 : 0.0",
+                        "translateY": "=(surfaceStyle == 1 && nodes.closeLinkedArtists.held) ? 1.0 : 0.0",
                         "style": {
                           "width": 14,
                           "height": 14
                         }
+                      }
+                    ]
                       }
                     ]
                   }
@@ -2694,56 +3884,75 @@
               },
               {
                 "type": "box",
-                "when": "=relatedTracks.length > 0",
+                "fill": "=rule",
                 "style": {
-                  "gap": 4
+                  "width": "100%",
+                  "height": 1,
+                  "flexShrink": 0
+                }
+              },
+              {
+                "type": "box",
+                "when": "=relatedTracks.length == 0",
+                "style": {
+                  "flex": 1,
+                  "alignItems": "center",
+                  "justifyContent": "center"
                 },
                 "children": [
                   {
                     "type": "text",
-                    "text": "RELATED",
-                    "style": [
-                      "sectionCap",
-                      {
-                        "paddingLeft": 10
-                      }
-                    ],
+                    "text": "No related artists available",
+                    "font": "inter",
+                    "size": 14,
+                    "weight": 500,
+                    "lineHeight": 20,
                     "color": "=dim"
-                  },
-                  {
-                    "type": "repeat",
-                    "of": "relatedTracks",
-                    "count": "=min(float(relatedTracks.length), max(floor(max(4.0, min(10.0, floor((height - 150.0) / 48.0))) / 2.0), max(4.0, min(10.0, floor((height - 150.0) / 48.0))) - float(similarTracks.length)))",
-                    "item": {
-                      "use": "linkedRow"
-                    }
                   }
                 ]
               },
               {
                 "type": "box",
-                "when": "=similarTracks.length > 0",
+                "when": "=relatedTracks.length > 0",
+                "scrolls": true,
+                "clip": true,
                 "style": {
-                  "gap": 4
+                  "flex": 1,
+                  "minHeight": 0
                 },
                 "children": [
                   {
-                    "type": "text",
-                    "text": "SIMILAR",
-                    "style": [
-                      "sectionCap",
-                      {
-                        "paddingLeft": 10
+                    "type": "repeat",
+                    "of": "relatedTracks",
+                    "when": "=!linkedArtistsAlbumMode",
+                    "item": {
+                      "use": "linkedRow",
+                      "with": {
+                        "thumb": "itemArtist",
+                        "primary": "{item.artist}",
+                        "secondary": "e.g., {item.title}",
+                        "showSim": false,
+                        "showQueueActions": true,
+                        "rowAction": "menu",
+                        "rowWhen": "=!isSameArtist(item.artist, track.artist, item.sameArtist)"
                       }
-                    ],
-                    "color": "=dim"
+                    }
                   },
                   {
                     "type": "repeat",
-                    "of": "similarTracks",
-                    "count": "=min(float(similarTracks.length), max(4.0, min(10.0, floor((height - 150.0) / 48.0))) - min(float(relatedTracks.length), max(floor(max(4.0, min(10.0, floor((height - 150.0) / 48.0))) / 2.0), max(4.0, min(10.0, floor((height - 150.0) / 48.0))) - float(similarTracks.length))))",
+                    "of": "relatedTracks",
+                    "when": "=linkedArtistsAlbumMode",
                     "item": {
-                      "use": "linkedRow"
+                      "use": "linkedRow",
+                      "with": {
+                        "thumb": "itemArtist",
+                        "primary": "{item.artist}",
+                        "secondary": "e.g., {item.album}",
+                        "showSim": false,
+                        "showQueueActions": false,
+                        "rowAction": "menu",
+                        "rowWhen": "=!isSameArtist(item.artist, track.artist, item.sameArtist)"
+                      }
                     }
                   }
                 ]
