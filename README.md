@@ -8,10 +8,10 @@ Browse more community skins on the [official skins site](https://caldera.homes/m
 
 ## Skins
 
-| Skin | Target Form Factor | Focus | Documentation |
-| :--- | :--- | :--- | :--- |
-| **Readout** | Desktop, wide strip & 16:9 TV/HTPC (landscape) | High-contrast discovery player with calibrated logarithmic `fft[]` spectrum analyzer, L/R RMS meters, 14 themes, 6 surface styles, and in-skin Linked Tracks / Linked Artists popups. | [Readout/README.md](Readout/README.md) |
-| **Counterpoint** | Phone-first (portrait-primary, dedicated landscape) | One-handed touch ergonomics, mirrorable handedness, zero continuous animated meters (OLED/battery friendly), and a reserved discovery panel ready for deeper local browsing. | [Counterpoint/README.md](Counterpoint/README.md) |
+| Skin | Target Form Factor | Overview | Preview | Documentation |
+| :--- | :--- | :--- | :---: | :--- |
+| **Readout** | Desktop, wide strip & 16:9 TV/HTPC (landscape) | High-contrast discovery player with calibrated logarithmic `fft[]` spectrum analyzer, L/R RMS meters, 14 themes, 6 surface styles, and in-skin Linked Tracks / Linked Artists popups. | <img src="Readout/preview.png" alt="Readout preview" width="360"> | [Readout/README.md](Readout/README.md) |
+| **Counterpoint** | Phone-first (portrait-primary, dedicated landscape) | One-handed touch ergonomics, mirrorable handedness, zero continuous animated meters (OLED/battery friendly), and a reserved discovery panel ready for deeper local browsing. | <img src="Counterpoint/preview.png" alt="Counterpoint preview" width="130"> | [Counterpoint/README.md](Counterpoint/README.md) |
 
 ## Shared Design Principles
 
