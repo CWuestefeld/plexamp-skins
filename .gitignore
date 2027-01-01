@@ -14,3 +14,6 @@
 debug-*.png
 redraws*.json
 Thumbs.db
+
+# Local agent instructions
+GEMINI.md

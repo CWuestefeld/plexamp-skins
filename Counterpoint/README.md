@@ -6,6 +6,10 @@ Counterpoint is part of a larger collection of Plexamp skins (sharing core themi
 
 > **Status:** Active development (V1 targeting stable **Plexamp 5.0.x / engine level ≤ 35**).
 
+<p align="center">
+  <img src="preview.png" alt="Counterpoint preview" width="320">
+</p>
+
 ---
 
 ## Visual Design & Phone-First Ergonomics
@@ -65,6 +69,7 @@ Tap the **gear icon** in the utility rail to open Counterpoint's single-open acc
 ```text
 Counterpoint/
 ├── skin.json        # Skin definition (program, shared parts, portrait/landscape/below trees)
+├── preview.png      # Preview screenshot bundled with the skin
 ├── shaders/         # External SkSL shaders (single source of truth)
 ├── SPECS-V1.md      # Baseline V1 architecture and acceptance criteria
 └── README.md        # You are here
