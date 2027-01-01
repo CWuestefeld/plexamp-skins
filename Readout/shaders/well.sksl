@@ -1,0 +1,88 @@
+uniform float2 resolution;
+uniform float pixelRatio;
+uniform float style;
+uniform float radius;
+uniform float3 wellCol;
+uniform float3 shadowCol;
+uniform float3 lightCol;
+uniform float3 ink;
+uniform float3 bgTop;
+uniform float isLight;
+
+// Signed distance to rounded rectangle centered at origin with half-size b and corner radius r.
+float sdRoundBox(float2 p, float2 b, float r) {
+  float2 q = abs(p) - b + float2(r);
+  return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+half4 main(float2 pt) {
+  float pr = max(pixelRatio, 1.0);
+  float W = max(resolution.x, 1.0);
+  float H = max(resolution.y, 1.0);
+  float r = clamp(radius, 0.0, min(W, H) * 0.5);
+  float aa = 0.75 / pr;
+  float st = floor(style + 0.5);
+  float lt = clamp(isLight, 0.0, 1.0);
+
+  float2 halfSz = float2(W, H) * 0.5;
+  float2 p = pt - halfSz;
+  float d = sdRoundBox(p, halfSz, r);
+  float inside = 1.0 - smoothstep(-aa, aa, d);
+  if (inside < 0.001) {
+    return half4(0.0);
+  }
+
+  if (st < 2.5) {
+    // Style 2: Rounded 3D — recessed floor + directional inner shadow (matches benchmark well_test.sksl).
+    float3 base = mix(wellCol * 0.90, wellCol * 0.96, lt);
+    float dSh = sdRoundBox(p - float2(1.5, 2.0), halfSz - float2(0.5), max(r - 0.5, 0.0));
+    float shMask = smoothstep(-7.5, 0.5, dSh);
+    float shStr = mix(0.62, 0.34, lt);
+
+    float dHi = sdRoundBox(p + float2(1.0, 1.5), halfSz - float2(0.5), max(r - 0.5, 0.0));
+    float hiMask = smoothstep(-5.0, 0.5, dHi);
+    float hiStr = mix(0.32, 0.55, lt);
+
+    float rim = smoothstep(-1.35 - aa, -0.5, d);
+    float2 q = abs(p) - halfSz + float2(r);
+    float2 nDir = normalize(float2(
+      p.x >= 0.0 ? max(q.x, 0.0001) : -max(q.x, 0.0001),
+      p.y >= 0.0 ? max(q.y, 0.0001) : -max(q.y, 0.0001)
+    ));
+    float rimLight = smoothstep(-0.35, 0.35, nDir.x * 0.7 + nDir.y * 0.7);
+    float3 col = mix(base, shadowCol, shMask * shStr);
+    col = mix(col, lightCol, hiMask * hiStr * (1.0 - shMask * 0.65));
+    col = mix(col, mix(shadowCol, lightCol, rimLight), rim * mix(0.65, 0.45, lt));
+    return half4(half3(col) * inside, inside);
+  } else if (st < 3.5) {
+    // Style 3: Elevated — soft, shallower rounded recessed well with gentle ambient edge shade.
+    float3 base = mix(wellCol * 0.94, wellCol * 0.98, lt);
+    float amb = smoothstep(-5.5, 0.5, d) * mix(0.34, 0.20, lt);
+    float topSh = smoothstep(-4.0, 0.5, sdRoundBox(p - float2(0.0, 1.5), halfSz - float2(0.4), max(r - 0.4, 0.0)));
+    float rim = smoothstep(-max(1.0 / pr, 1.0) - aa, -0.25, d);
+    float3 col = mix(base, shadowCol, max(amb, topSh * mix(0.28, 0.16, lt)));
+    col = mix(col, mix(shadowCol, lightCol, step(0.0, p.y)), rim * mix(0.38, 0.30, lt));
+    return half4(half3(col) * inside, inside);
+  } else if (st < 4.5) {
+    // Style 4: Contoured (Satin) — slightly deeper machined rounded well with smooth broad top lip.
+    float3 base = mix(wellCol * 0.85, wellCol * 0.93, lt);
+    float dTop = sdRoundBox(p - float2(0.0, 3.0), halfSz - float2(0.6), max(r - 0.6, 0.0));
+    float topMask = smoothstep(-10.0, 0.5, dTop);
+    float dBot = sdRoundBox(p + float2(0.0, 1.5), halfSz - float2(0.4), max(r - 0.4, 0.0));
+    float botMask = smoothstep(-4.0, 0.5, dBot);
+    float rim = smoothstep(-1.1 - aa, -0.2, d);
+    float3 col = mix(base, shadowCol, topMask * mix(0.66, 0.38, lt));
+    col = mix(col, lightCol, botMask * mix(0.26, 0.44, lt) * (1.0 - topMask * 0.72));
+    col = mix(col, mix(shadowCol, lightCol, smoothstep(-0.3, 0.6, p.y / max(halfSz.y, 1.0))), rim * mix(0.55, 0.42, lt));
+    return half4(half3(col) * inside, inside);
+  } else {
+    // Style 5: Outline (Hairline) — crisp pixel-snapped 1pt rounded border over light tinted floor.
+    float hair = max(1.0 / pr, 1.0);
+    float borderMask = smoothstep(-hair - aa, -hair + aa, d);
+    float3 borderCol = mix(bgTop, ink, mix(0.24, 0.22, lt));
+    float fillA = mix(0.04, 0.035, lt);
+    float3 outRgb = ink * fillA * (1.0 - borderMask) + borderCol * borderMask;
+    float outA = (fillA * (1.0 - borderMask) + borderMask) * inside;
+    return half4(half3(outRgb) * inside, outA);
+  }
+}

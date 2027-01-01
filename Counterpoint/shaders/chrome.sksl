@@ -1,0 +1,179 @@
+uniform float2 resolution;
+uniform float pixelRatio;
+uniform float style;
+uniform float radius;
+uniform float3 faceCol;
+uniform float3 faceHoverCol;
+uniform float3 hiCol;
+uniform float3 loCol;
+uniform float3 ink;
+uniform float3 accent;
+uniform float3 bgTop;
+uniform float isLight;
+uniform float active;
+uniform float disabled;
+uniform float hov;
+uniform float down;
+uniform float opaqueBg;
+
+float sdRoundBox(float2 p, float2 b, float r) {
+  float2 q = abs(p) - b + float2(r);
+  return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+half4 main(float2 pt) {
+  float pr = max(pixelRatio, 1.0);
+  float W = max(resolution.x, 1.0);
+  float H = max(resolution.y, 1.0);
+  float aa = 0.75 / pr;
+  float st = floor(style + 0.5);
+  float lt = clamp(isLight, 0.0, 1.0);
+  float act = clamp(active, 0.0, 1.0);
+  float dis = clamp(disabled, 0.0, 1.0);
+  float hv = clamp(hov, 0.0, 1.0) * (1.0 - dis);
+  float dn = clamp(down, 0.0, 1.0) * (1.0 - dis);
+  float opq = clamp(opaqueBg, 0.0, 1.0);
+
+  // Apron matches placement { left: -2, right: -2, top: -1, bottom: -5 } so the button face
+  // fills the exact parent rect while Elevated's drop shadow draws into the outer bottom apron.
+  float padL = 2.0;
+  float padR = 2.0;
+  float padT = 1.0;
+  float padB = 5.0;
+  float faceW = max(W - padL - padR, 2.0);
+  float faceH = max(H - padT - padB, 2.0);
+  float r = clamp(radius, 0.0, min(faceW, faceH) * 0.5);
+
+  float2 halfSz = float2(faceW, faceH) * 0.5;
+  float2 fc = float2(padL + halfSz.x, padT + halfSz.y);
+  float2 p = pt - fc;
+  float d = sdRoundBox(p, halfSz, r);
+  float inside = 1.0 - smoothstep(-aa, aa, d);
+
+  if (st < 2.5) {
+    // Style 2: Rounded 3D — crisp molded bevel wrapping smoothly around corner arcs.
+    if (inside < 0.001) {
+      return half4(0.0);
+    }
+    float3 base = mix(faceCol, faceHoverCol, hv * 0.85);
+    base = mix(base, mix(faceCol, accent, mix(0.18, 0.14, lt)), act * (1.0 - opq));
+    base = mix(base, mix(faceCol, bgTop, 0.30), dis * 0.5);
+
+    // Molded bevel rim (~2.2 pt) with directional highlight/shadow inverting on press.
+    float bevelW = 2.2;
+    float innerEdge = 1.0 - smoothstep(-bevelW - aa, -bevelW + aa, d);
+    float rimBand = clamp(inside - innerEdge, 0.0, 1.0);
+    // Normalized diagonal direction along outer rim (smooth around corner arcs).
+    float2 q = abs(p) - halfSz + float2(r);
+    float2 nDir = normalize(float2(p.x >= 0.0 ? max(q.x, 0.0001) : -max(q.x, 0.0001),
+                                   p.y >= 0.0 ? max(q.y, 0.0001) : -max(q.y, 0.0001)));
+    float diag = clamp((-nDir.x * 0.62 - nDir.y * 0.78) * 0.5 + 0.5, 0.0, 1.0);
+    float lightAmt = mix(diag, 1.0 - diag, dn);
+    float3 rimCol = mix(loCol, hiCol, lightAmt);
+    float rimMix = mix(0.92, 0.82, lt) * (1.0 - dis * 0.35);
+
+    // Subtle crisp 1px outer contour line so rounded corners read razor sharp.
+    float outerLine = smoothstep(-0.9 - aa, -0.2, d);
+    float3 col = mix(base, rimCol, rimBand * rimMix);
+    if (dn > 0.5 && opq < 0.5) {
+      col = mix(col, loCol, 0.14 * dn);
+    }
+    col = mix(col, mix(loCol, accent, act * 0.55 * (1.0 - opq)), outerLine * mix(0.55, 0.40, lt));
+    return half4(half3(col) * inside, inside);
+  } else if (st < 3.5) {
+    // Style 3: Elevated — flat lifted face + tight lower shadow + top-edge rim catchlight.
+    float shOffY = mix(2.4, 0.8, dn);
+    float shSpread = mix(2.8, 1.6, dn);
+    float shAlpha = mix(0.42, 0.22, dn) * mix(1.0, 0.48, lt) * (1.0 - dis * 0.55);
+    float dSh = sdRoundBox(p - float2(0.0, shOffY), halfSz - float2(0.4), max(r - 0.4, 0.0));
+    float shMask = (1.0 - smoothstep(-0.5, shSpread, dSh)) * shAlpha;
+    float shOut = shMask * (1.0 - inside);
+
+    if (inside < 0.001 && shOut < 0.001) {
+      return half4(0.0);
+    }
+
+    float3 base = mix(faceCol, faceHoverCol, hv * 0.90);
+    base = mix(base, mix(faceCol, accent, mix(0.18, 0.14, lt)), act * (1.0 - opq));
+    base = mix(base, mix(faceCol, bgTop, 0.32), dis * 0.45);
+    // Slight face dim when pressed down into its shadow.
+    base = mix(base, loCol, dn * 0.12);
+
+    // Device-pixel-snapped hairline top-edge rim catchlight (crucial on dark CRT Amber/Green glass).
+    float hair = max(1.0 / pr, 1.0);
+    float topMask = smoothstep(-hair - aa, -hair * 0.25, d) * clamp((-p.y / max(halfSz.y, 1.0)) * 0.85 + 0.35, 0.0, 1.0);
+    float3 catchCol = mix(hiCol, ink, mix(0.32, 0.18, lt));
+    float catchStr = mix(0.72, 0.88, lt) * (1.0 - dn * 0.55) * (1.0 - dis * 0.45);
+
+    // Subtle crisp lower edge grounding line on light themes & CRT darks.
+    float botLine = smoothstep(-hair - aa, -hair * 0.25, d) * clamp((p.y / max(halfSz.y, 1.0)) * 0.8 + 0.15, 0.0, 1.0);
+    float3 faceOut = mix(base, catchCol, topMask * catchStr);
+    faceOut = mix(faceOut, mix(loCol, accent, act * 0.45 * (1.0 - opq)), botLine * mix(0.42, 0.36, lt));
+
+    float3 outCol = faceOut * inside;
+    float outA = inside + shOut * (1.0 - inside);
+    return half4(half3(outCol), outA);
+  } else if (st < 4.5) {
+    // Style 4: Contoured (Satin) — smooth domed convexity + broad low-amplitude upper satin sheen
+    // that flattens completely above the center glyph/label band (no mid-button glossy cutoff).
+    if (inside < 0.001) {
+      return half4(0.0);
+    }
+    float3 base = mix(faceCol, faceHoverCol, hv * 0.85);
+    base = mix(base, mix(faceCol, accent, mix(0.18, 0.14, lt)), act * (1.0 - opq));
+    base = mix(base, mix(faceCol, bgTop, 0.32), dis * 0.48);
+
+    float vNorm = clamp((pt.y - padT) / faceH, 0.0, 1.0);
+    float uNorm = clamp((pt.x - padL) / faceW, 0.0, 1.0);
+    // Gentle domed convexity: slightly lifted upper lip, softly shaded lower lip, flat middle band.
+    float domeTop = (1.0 - smoothstep(0.0, 0.36, vNorm)) * mix(0.08, 0.07, lt);
+    float domeBot = smoothstep(0.68, 1.0, vNorm) * mix(0.10, 0.07, lt);
+    // Broad subtle lateral rolloff near left/right rounded edges.
+    float sideRoll = pow(abs(uNorm * 2.0 - 1.0), 3.0) * 0.035;
+    float3 col = base;
+    if (dn < 0.5) {
+      // Top-down satin highlight flattens out cleanly by vNorm = 0.36 (above text/icon midline).
+      col = mix(col, mix(hiCol, ink, mix(0.18, 0.08, lt)), domeTop * (1.0 - dis * 0.5));
+      col = mix(col, loCol, (domeBot + sideRoll) * (1.0 - dis * 0.35));
+    } else {
+      // Pressed concave invert.
+      col = mix(col, loCol, domeTop * 1.4 + 0.08);
+      col = mix(col, hiCol, domeBot * 0.65);
+    }
+    // Soft contoured 1px perimeter border (not a thick molded bevel!).
+    float edgeW = max(1.0 / pr, 1.0);
+    float edgeMask = smoothstep(-edgeW - aa, -edgeW * 0.15, d);
+    float3 edgeCol = mix(mix(loCol, hiCol, (1.0 - vNorm) * 0.65), accent, act * 0.65 * (1.0 - opq));
+    col = mix(col, edgeCol, edgeMask * mix(0.55, 0.42, lt));
+    return half4(half3(col) * inside, inside);
+  } else {
+    // Style 5: Outline (Hairline) — crisp pixel-snapped 1pt rounded border; opaque backing on popups.
+    if (inside < 0.001) {
+      return half4(0.0);
+    }
+    float hair = max(1.0 / pr, 1.0);
+    float borderMask = smoothstep(-hair - aa, -hair + aa, d);
+
+    float3 offStroke = mix(bgTop, ink, mix(0.30, 0.28, lt));
+    float3 disStroke = mix(bgTop, ink, 0.14);
+    float3 hovStroke = mix(offStroke, accent, 0.85);
+    float3 strokeCol = mix(offStroke, accent, act);
+    strokeCol = mix(strokeCol, hovStroke, hv * (1.0 - act));
+    strokeCol = mix(strokeCol, disStroke, dis);
+
+    float3 tintCol = mix(ink, accent, act);
+    float fillA = mix(0.03, mix(0.13, 0.11, lt), act);
+    fillA = mix(fillA, mix(0.12, 0.18, act), hv * (1.0 - dis));
+    fillA = mix(fillA, 0.015, dis);
+
+    if (opq > 0.5) {
+      // Opaque modal popup plate framed with crisp hairline border (no scrim transparency).
+      float3 popCol = mix(faceCol, mix(bgTop, ink, mix(0.28, 0.24, lt)), borderMask);
+      return half4(half3(popCol) * inside, inside);
+    }
+
+    float3 outRgb = tintCol * fillA * (1.0 - borderMask) + strokeCol * borderMask;
+    float outA = (fillA * (1.0 - borderMask) + borderMask) * inside;
+    return half4(half3(outRgb) * inside, outA);
+  }
+}
