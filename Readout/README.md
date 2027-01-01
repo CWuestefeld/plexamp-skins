@@ -2,6 +2,10 @@
 
 A high-contrast, discovery-focused skin for **Plexamp** and **Caldera Music** built for readability, muscle memory, and digging deeper into your own library. Readout trades "glitzy" animations for steady, fixed-position controls, clear typography, useful local discovery, and accurate audio readouts—designed equally for a side monitor, a desktop strip, or a 16:9 couch/HTPC screen.
 
+<p align="center">
+  <img src="preview.png" alt="Readout preview" width="640">
+</p>
+
 ## Design Principles
 
 * **Discovery over decoration:** Surface related music right inside the player—without losing context or bouncing endlessly through built-in menus—and filter out the noise so recommendations stay useful for deep, obscure collections.
@@ -44,7 +48,7 @@ Upcoming Plexamp releases unlock native library browsing and richer metadata ins
 
 * **Logarithmic `fft[]` spectrum analyzer:** Calibrated from linear FFT bins to log-spaced resolution (~1 semitone accuracy), selectable across **10, 16, 24, or Max (64)** bands.
 
-* **Peak Hold & L/R RMS:** Peak Hold adjusts from **Off** (`0.0 s`) to **`2.0 s`** in `0.1 s` increments via `− / +` stepper buttons. Full-width horizontal L/R RMS meters toggle independently of the spectrum, with **Normal**, **Subtle**, or **Dim** intensity for low-light listening.
+* **Peak Hold & L/R RMS:** Peak Hold offers 7 discrete presets (**Off / `0.0 s`**, **`0.3`**, **`0.5`**, **`0.7`**, **`1.0`**, **`1.5`**, and **`2.0 s`**). Full-width horizontal L/R RMS meters toggle independently of the spectrum, with **Normal**, **Subtle**, or **Dim** intensity for low-light listening.
 
 ### Themes & Surface Styles
 
@@ -54,13 +58,11 @@ Upcoming Plexamp releases unlock native library browsing and richer metadata ins
 
 ### Custom Settings Popup
 
-All preferences live in a single in-skin **Settings** popup opened from the permanent **gear button** immediately to the left of `⋯` in the bottom control tray (leaving only a signpost pointer in Plexamp's native `⋯ → Skin Settings…` menu):
+All preferences live in a single in-skin **Settings** popup opened from the permanent **gear button** in the top-right corner beside `⋯` and Minimize (leaving only a signpost pointer in Plexamp's native `⋯ → Skin Settings…` menu):
 
 * **Single-open accordion** starting collapsed (`Appearance`, `Artwork`, `Meters`, `Discovery`) with live value summaries on every header.
 
 * **Live previews & no scrim:** Palette swatches sit over a neutral `#767676` matte well (approximating 18% gray) alongside live chrome tiles; no scrim hides the player while you tweak colors, artwork, or meters across track changes.
-
-* **Two-tap Reset to Defaults** with confirmation safety.
 
 ## Installation
 
@@ -75,9 +77,18 @@ All preferences persist locally per skin across app restarts and skin switches. 
 ```text
 Readout/
 ├── skin.json            # Skin tree, program, styles, discovery popups & settings
+├── preview.png          # Preview screenshot bundled with the skin
 ├── shaders/
+│   ├── backdrop.sksl    # Theme backdrop gradient shader
 │   ├── chrome.sksl      # Parameterized button/control chrome (styles 2–5)
+│   ├── levels.sksl      # Stereo L/R RMS level meter bars
+│   ├── scrubber.sksl    # Continuous loudness contour scrubber
+│   ├── spectrum.sksl    # Logarithmic fft[] spectrum analyzer bars
 │   └── well.sksl        # Static cached sibling shader for recessed meter wells
+├── description.md       # Feature overview and store/listing description
+├── SPECS.md             # Original design goals and requirements
+├── V*-SPEC.md           # Version milestone specs (V2, V3, V5, V6)
+├── notes-for-future.md  # Engine changelog review and future ideas
 └── README.md
 ```
 
@@ -105,7 +116,7 @@ Enable **Settings › Debugging › Debug File Server** in a Plexamp beta build 
 
 * **V6** — Balanced 7 Dark / 7 Light palettes (Amber CRT, Violet replacing Magenta) and 6 surface styles using cached Variant A wells.
 
-* **V5** — Unified custom Settings accordion popup with live previews, `− / +` Peak Hold stepper, and two-tap Reset to Defaults.
+* **V5** — Unified custom Settings accordion popup with live previews and preset Peak Hold selection.
 
 * **V4** — Calibrated logarithmic `fft[]` spectrum analyzer (~1 semitone accuracy, up to 64 bands).
 
